@@ -1,6 +1,6 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, renameSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, renameSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { updateDevelopmentCheckout } from "./development-update.js";
@@ -24,6 +24,36 @@ const updateServices = {
 export class UpdateRecoveryError extends Error {}
 
 export interface UpdatedPackage { root: string; node: string }
+
+export interface MaintenancePackageRetentionResult {
+  removed: string[];
+  failed: { path: string; error: unknown }[];
+}
+
+/**
+ * Keep the active release package, the previous one used for recovery, and the
+ * given packages still in use. Other downloaded packages are no longer used.
+ */
+export function pruneMaintenancePackages(userRoot: string, usedRoots: string[]): MaintenancePackageRetentionResult {
+  const result: MaintenancePackageRetentionResult = { removed: [], failed: [] };
+  const selectionFile = join(userRoot, "maintenance-selection.json");
+  const packagesRoot = join(userRoot, "maintenance");
+  if (!existsSync(selectionFile) || !existsSync(packagesRoot)) return result;
+  const { active, previous } = JSON.parse(readFileSync(selectionFile, "utf8")) as { active: string; previous: string | null };
+  const pathKey = (path: string) => resolve(path).toLowerCase();
+  const keep = new Set([active, previous, ...usedRoots].filter((path) => path !== null).map(pathKey));
+  for (const name of readdirSync(packagesRoot)) {
+    const path = join(packagesRoot, name);
+    if (keep.has(pathKey(path))) continue;
+    try {
+      rmSync(path, { recursive: true, force: true });
+      result.removed.push(path);
+    } catch (error) {
+      result.failed.push({ path, error });
+    }
+  }
+  return result;
+}
 
 export async function updatePackage(opts: Opts = {}): Promise<UpdatedPackage | undefined> {
   const paths = ensureUserPaths();

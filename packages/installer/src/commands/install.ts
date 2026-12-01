@@ -202,7 +202,7 @@ export async function install(opts: Opts = {}): Promise<void> {
   if (mirrorRetention.failed.length > 0) {
     console.warn(
       kleur.yellow(
-        `Could not remove ${mirrorRetention.failed.length} old CodexDC Store mirror${mirrorRetention.failed.length === 1 ? "" : "s"}; cleanup will retry on the next install or repair.`,
+        `Could not remove ${mirrorRetention.failed.length} old CodexDC Store mirror${mirrorRetention.failed.length === 1 ? "" : "s"}; cleanup will retry on the next launch.`,
       ),
     );
   }

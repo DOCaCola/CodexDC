@@ -1,6 +1,6 @@
 import kleur from "kleur";
-import { appendFileSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import asar from "@electron/asar";
 import { desktopFingerprint } from "@codexdc/sdk/dist/desktop-fingerprint.js";
@@ -9,15 +9,18 @@ import { ensureUserPaths } from "./paths.js";
 import { readState } from "./state.js";
 import { isCodexRunning } from "./alerts.js";
 import { repair } from "./commands/repair.js";
-import { updatePackage, UpdateRecoveryError, type UpdatedPackage } from "./package-update.js";
+import { pruneMaintenancePackages, updatePackage, UpdateRecoveryError, type UpdatedPackage } from "./package-update.js";
 import { CODEXDC_VERSION } from "./version.js";
 import { updateBackendBeforeLaunch } from "./backend-update.js";
+import { findSourceRoot } from "./source-root.js";
+import { pruneWindowsStoreMirrors } from "./windows-store-mirror-retention.js";
 
 const maintenance = {
   readInstall: () => readState(ensureUserPaths().stateFile),
   isRunning: isCodexRunning,
   update: () => updatePackage({ onLaunch: true }),
   repair: (force: boolean) => repair({ force }),
+  removeUnusedCopies,
   updateBackend: updateBackendBeforeLaunch,
   needsRepair: (state: InstallerState) => managedStartupNeedsRepair(state),
   log: console.log,
@@ -49,7 +52,31 @@ export async function maintainBeforeLaunch(
     }
   }
   await services.repair(services.needsRepair(state));
+  services.removeUnusedCopies();
   await services.updateBackend();
+}
+
+/** Runs while no desktop is open, so copies left by updates are no longer in use. */
+function removeUnusedCopies(): void {
+  const paths = ensureUserPaths();
+  const { appRoot } = readState(paths.stateFile)!;
+  const packages = pruneMaintenancePackages(paths.root, [
+    findSourceRoot(dirname(fileURLToPath(import.meta.url))),
+    ...packagesStartedByDesktop(appRoot),
+  ]);
+  const mirrors = pruneWindowsStoreMirrors(appRoot);
+  for (const path of [...packages.removed, ...mirrors.removed]) console.log(`Removed unused copy ${path}`);
+  for (const { path, error } of [...packages.failed, ...mirrors.failed]) {
+    console.warn(kleur.yellow(`Could not remove unused copy ${path}; the next launch retries. ${String(error)}`));
+  }
+}
+
+/** macOS app bundles, including the rollback copy, start maintenance from a recorded package. */
+function packagesStartedByDesktop(appRoot: string): string[] {
+  return [appRoot, `${appRoot}.previous`]
+    .map((app) => join(app, "Contents", "Resources", "codexdc-launch.json"))
+    .filter((file) => existsSync(file))
+    .map((file) => findSourceRoot(dirname(JSON.parse(readFileSync(file, "utf8")).maintenanceCli)));
 }
 
 export function managedStartupNeedsRepair(state: InstallerState): boolean {

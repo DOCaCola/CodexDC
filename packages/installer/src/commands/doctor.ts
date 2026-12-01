@@ -4,7 +4,7 @@ import { readState } from "../state.js";
 import { readHeaderHash } from "../asar.js";
 import { verifySignature } from "../codesign.js";
 import { existsSync, accessSync, constants } from "node:fs";
-import { resolveManagedCodexInstall } from "../codex-target.js";
+import { inspectManagedCodexInstall } from "../codex-target.js";
 import { getIntegrity } from "../integrity.js";
 import { officialWindowsStartupCheck, officialWindowsStartupTasks } from "../windows-startup.js";
 
@@ -37,13 +37,14 @@ export async function doctor(): Promise<void> {
 
   let codex;
   try {
-    codex = resolveManagedCodexInstall({ recordedAppRoot: state.appRoot });
+    const inspection = inspectManagedCodexInstall(state.appRoot);
+    codex = inspection.install;
     checks.push({ name: "Codex.app present", ok: true, detail: codex.appRoot });
-    if (codex.appRoot !== state.appRoot) {
+    if (inspection.currentAppRoot !== state.appRoot) {
       checks.push({
         name: "tracked app root",
         ok: "warn",
-        detail: `state=${state.appRoot} current=${codex.appRoot}`,
+        detail: `state=${state.appRoot} current=${inspection.currentAppRoot}; launch CodexDC or run \`codexdc repair\``,
       });
     }
   } catch (e) {

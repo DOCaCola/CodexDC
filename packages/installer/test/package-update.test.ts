@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { updatePackageFrom } from "../src/package-update";
+import { pruneMaintenancePackages, updatePackageFrom } from "../src/package-update";
 import { userPaths } from "../src/paths";
 import type { Release, ReleaseAsset } from "../src/releases";
 
@@ -129,6 +129,35 @@ test("development updates repair from the rebuilt CLI and hand launch to the sys
     assert.deepEqual(f.calls[0].args.slice(1), ["repair", "--force"]);
     assert.equal(f.calls[0].root, f.old);
     assert.equal(f.calls[0].env.CODEXDC_HOME, f.root);
+  } finally { f.cleanup(); }
+});
+
+test("maintenance cleanup keeps the active, previous and in-use packages", () => {
+  const f = fixture();
+  try {
+    const packages = join(f.root, "maintenance");
+    const [oldest, previous, active, running] = ["1-old", "2-previous", "3-active", "0-running"].map((name) => {
+      mkdirSync(join(packages, name, "node"), { recursive: true });
+      return join(packages, name);
+    });
+    writeFileSync(join(f.root, "maintenance-selection.json"), JSON.stringify({ active, previous }));
+
+    const result = pruneMaintenancePackages(f.root, [running]);
+
+    assert.deepEqual(result, { removed: [oldest], failed: [] });
+    for (const kept of [previous, active, running]) assert.equal(existsSync(kept), true);
+    assert.equal(existsSync(oldest), false);
+    assert.equal(existsSync(f.old), true);
+  } finally { f.cleanup(); }
+});
+
+test("maintenance cleanup leaves installations without a package selection untouched", () => {
+  const f = fixture();
+  try {
+    rmSync(join(f.root, "maintenance-selection.json"));
+    mkdirSync(join(f.root, "maintenance", "1-old"), { recursive: true });
+    assert.deepEqual(pruneMaintenancePackages(f.root, []), { removed: [], failed: [] });
+    assert.equal(existsSync(join(f.root, "maintenance", "1-old")), true);
   } finally { f.cleanup(); }
 });
 

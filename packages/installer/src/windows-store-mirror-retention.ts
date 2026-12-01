@@ -1,13 +1,14 @@
-import { readdirSync, rmSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 const STORE_APPS_DIR = "store-apps";
 const MANAGED_ROOT_DIR = "codex-dc";
-const STORE_PACKAGE_VERSION = /_(\d+(?:\.\d+)+)_[^_]+__/i;
+const REMOVAL_DIR = ".removing";
+const STORE_PACKAGE_NAME = /_\d+(?:\.\d+)+_[^_]+__/i;
 
 export interface WindowsStoreMirrorRetentionResult {
   storeRoot: string | null;
-  retained: string[];
   removed: string[];
   failed: { path: string; error: unknown }[];
 }
@@ -18,7 +19,12 @@ export interface WindowsStoreMirrorRemovalResult {
   error: unknown | null;
 }
 
-/** Keep the active writable Store mirror and one prior package version. */
+/**
+ * Keep only the active writable Store mirror. Windows refuses to rename a
+ * directory while a process holds one of its files open, so a mirror still used
+ * by a running desktop stays in place until a later launch. Moving mirrors aside
+ * before deleting them keeps a partial deletion out of the mirror directory.
+ */
 export function pruneWindowsStoreMirrors(
   activeAppRoot: string,
 ): WindowsStoreMirrorRetentionResult {
@@ -26,6 +32,7 @@ export function pruneWindowsStoreMirrors(
   if (!activePackageRoot) return emptyResult();
 
   const storeRoot = dirname(activePackageRoot);
+  const removalRoot = join(storeRoot, REMOVAL_DIR);
   const activeKey = pathKey(activePackageRoot);
   let packageRoots: string[];
   try {
@@ -33,7 +40,7 @@ export function pruneWindowsStoreMirrors(
       .map((name) => join(storeRoot, name))
       .filter((path) => {
         try {
-          return statSync(path).isDirectory() && parseStorePackageVersion(basename(path)) !== null;
+          return statSync(path).isDirectory() && STORE_PACKAGE_NAME.test(basename(path));
         } catch {
           return false;
         }
@@ -42,26 +49,27 @@ export function pruneWindowsStoreMirrors(
     return { ...emptyResult(), storeRoot };
   }
 
-  const previous = packageRoots
-    .filter((path) => pathKey(path) !== activeKey)
-    .sort(compareStorePackageRoots)
-    .at(0);
-  const keep = new Set([activeKey, ...(previous ? [pathKey(previous)] : [])]);
-  const retained = packageRoots.filter((path) => keep.has(pathKey(path)));
   const removed: string[] = [];
   const failed: { path: string; error: unknown }[] = [];
-
   for (const path of packageRoots) {
-    if (keep.has(pathKey(path))) continue;
+    if (pathKey(path) === activeKey) continue;
     try {
-      rmSync(path, { recursive: true, force: true });
+      mkdirSync(removalRoot, { recursive: true });
+      renameSync(path, join(removalRoot, `${basename(path)}-${randomUUID()}`));
       removed.push(path);
     } catch (error) {
       failed.push({ path, error });
     }
   }
 
-  return { storeRoot, retained, removed, failed };
+  // Also retries mirrors whose deletion failed after an earlier move.
+  try {
+    rmSync(removalRoot, { recursive: true, force: true });
+  } catch (error) {
+    failed.push({ path: removalRoot, error });
+  }
+
+  return { storeRoot, removed, failed };
 }
 
 /** Remove a failed writable Store mirror without touching non-managed paths. */
@@ -90,27 +98,10 @@ export function managedStorePackageRoot(appRoot: string): string | null {
   return packageRoot;
 }
 
-function compareStorePackageRoots(left: string, right: string): number {
-  const leftVersion = parseStorePackageVersion(basename(left)) ?? [];
-  const rightVersion = parseStorePackageVersion(basename(right)) ?? [];
-  const length = Math.max(leftVersion.length, rightVersion.length);
-  for (let index = 0; index < length; index += 1) {
-    const difference = (rightVersion[index] ?? 0) - (leftVersion[index] ?? 0);
-    if (difference !== 0) return difference;
-  }
-  return right.localeCompare(left);
-}
-
-function parseStorePackageVersion(name: string): number[] | null {
-  const match = STORE_PACKAGE_VERSION.exec(name);
-  if (!match?.[1]) return null;
-  return match[1].split(".").map((part) => Number.parseInt(part, 10));
-}
-
 function pathKey(path: string): string {
   return resolve(path).replace(/\\/g, "/").toLowerCase();
 }
 
 function emptyResult(): WindowsStoreMirrorRetentionResult {
-  return { storeRoot: null, retained: [], removed: [], failed: [] };
+  return { storeRoot: null, removed: [], failed: [] };
 }

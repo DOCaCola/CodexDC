@@ -146,6 +146,39 @@ export function inferCodexChannel(bundleId: string | null, appName?: string): Co
 }
 
 function locateWin(override?: string): CodexInstall {
+  const appRoot = findWindowsCodexRoot(override);
+  const storeMirror = windowsStoreMirror(appRoot);
+  if (storeMirror && !hasUsableWindowsStoreMirror(storeMirror.appRoot)) {
+    mirrorDirectory(storeMirror.sourceAppRoot, storeMirror.appRoot);
+  }
+  const writableAppRoot = storeMirror?.appRoot ?? appRoot;
+  const resourcesDir = join(writableAppRoot, "resources");
+  const declaredExecutable = readWindowsAppExecutableName(appRoot);
+  const executable = resolveWindowsExecutable(writableAppRoot, declaredExecutable);
+  const appName = basename(executable, ".exe");
+  const appUserModelId = readWindowsAppUserModelId(writableAppRoot);
+  return {
+    appRoot: writableAppRoot,
+    sourceAppRoot: writableAppRoot !== appRoot ? appRoot : undefined,
+    resourcesDir,
+    asarPath: join(resourcesDir, "app.asar"),
+    metaPath: null,
+    executable,
+    appName,
+    appUserModelId,
+    bundleId: null,
+    channel: inferCodexChannel(null, appName),
+    platform: "win32",
+  };
+}
+
+/** The app root that install or repair would patch, without copying a Store package. */
+export function currentWindowsManagedAppRoot(): string {
+  const appRoot = findWindowsCodexRoot();
+  return windowsStoreMirror(appRoot)?.appRoot ?? appRoot;
+}
+
+function findWindowsCodexRoot(override?: string): string {
   // Squirrel.Windows commonly installs under %LOCALAPPDATA%\codex\app-<version>.
   // Some desktop installers use %LOCALAPPDATA%\Programs\Codex instead.
   const local = process.env.LOCALAPPDATA;
@@ -223,25 +256,7 @@ function locateWin(override?: string): CodexInstall {
         `If Codex is somewhere else, rerun with --app pointing at its install folder.`,
     );
   }
-  const writableAppRoot = isWindowsAppsPath(appRoot) ? ensureWindowsStoreMirror(appRoot) : appRoot;
-  const resourcesDir = join(writableAppRoot, "resources");
-  const declaredExecutable = readWindowsAppExecutableName(appRoot);
-  const executable = resolveWindowsExecutable(writableAppRoot, declaredExecutable);
-  const appName = basename(executable, ".exe");
-  const appUserModelId = readWindowsAppUserModelId(writableAppRoot);
-  return {
-    appRoot: writableAppRoot,
-    sourceAppRoot: writableAppRoot !== appRoot ? appRoot : undefined,
-    resourcesDir,
-    asarPath: join(resourcesDir, "app.asar"),
-    metaPath: null,
-    executable,
-    appName,
-    appUserModelId,
-    bundleId: null,
-    channel: inferCodexChannel(null, appName),
-    platform: "win32",
-  };
+  return appRoot;
 }
 
 function windowsCodexCandidates(root: string): string[] {
@@ -273,20 +288,14 @@ function isWindowsAppsPath(path: string): boolean {
   return /\\WindowsApps\\/i.test(`${path.replace(/\//g, "\\")}\\`);
 }
 
-function ensureWindowsStoreMirror(storeAppRoot: string): string {
-  const sourceAppRoot = basename(storeAppRoot).toLowerCase() === "app"
-    ? storeAppRoot
-    : join(storeAppRoot, "app");
-  if (!isWinCodexRoot(sourceAppRoot)) return storeAppRoot;
-
-  const packageRoot = dirname(sourceAppRoot);
-  const packageName = basename(packageRoot);
+/** Store packages are read-only, so CodexDC patches a copy named after the package. */
+function windowsStoreMirror(appRoot: string): { sourceAppRoot: string; appRoot: string } | null {
+  if (!isWindowsAppsPath(appRoot)) return null;
+  const sourceAppRoot = basename(appRoot).toLowerCase() === "app" ? appRoot : join(appRoot, "app");
+  if (!isWinCodexRoot(sourceAppRoot)) return null;
   const local = process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local");
-  const mirrorAppRoot = join(local, "codex-dc", "store-apps", packageName, "app");
-  if (!hasUsableWindowsStoreMirror(mirrorAppRoot)) {
-    mirrorDirectory(sourceAppRoot, mirrorAppRoot);
-  }
-  return mirrorAppRoot;
+  const packageName = basename(dirname(sourceAppRoot));
+  return { sourceAppRoot, appRoot: join(local, "codex-dc", "store-apps", packageName, "app") };
 }
 
 export function hasUsableWindowsStoreMirror(appRoot: string): boolean {

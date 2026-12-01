@@ -6,7 +6,7 @@ import { getIntegrity } from "../integrity.js";
 import { existsSync, readFileSync } from "node:fs";
 import { readCodexVersion } from "./install.js";
 import { describeUpdateMode, readUpdateMode } from "../update-mode.js";
-import { resolveManagedCodexInstall } from "../codex-target.js";
+import { inspectManagedCodexInstall } from "../codex-target.js";
 
 export async function status(): Promise<void> {
   const paths = ensureUserPaths();
@@ -36,18 +36,22 @@ export async function status(): Promise<void> {
   if (state.signingIdentity) console.log(`  sign identity: ${state.signingIdentity}`);
   console.log();
 
-  let codex;
+  let inspection;
   try {
-    codex = resolveManagedCodexInstall({ recordedAppRoot: state.appRoot });
+    inspection = inspectManagedCodexInstall(state.appRoot);
   } catch (e) {
     console.log(kleur.red(`Codex not found at recorded path: ${(e as Error).message}`));
     return;
   }
+  const codex = inspection.install;
 
   const currentCodexVersion = readCodexVersion(codex.metaPath);
   console.log(kleur.bold("current app"));
   if (codex.appRoot !== state.appRoot) {
     console.log(`  detected root: ${codex.appRoot}`);
+  }
+  if (inspection.currentAppRoot !== codex.appRoot) {
+    console.log(`  pending:      ${kleur.yellow(`official Codex update; launch CodexDC or run repair to patch ${inspection.currentAppRoot}`)}`);
   }
   console.log(`  codex ver:    ${currentCodexVersion ?? "(unknown)"}`);
   console.log(`  channel:      ${codex.channel}`);

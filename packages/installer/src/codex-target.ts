@@ -1,4 +1,11 @@
-import { detectPlatform, locateCodex, type CodexInstall, type Platform } from "./platform.js";
+import {
+  currentWindowsManagedAppRoot,
+  detectPlatform,
+  hasUsableWindowsStoreMirror,
+  locateCodex,
+  type CodexInstall,
+  type Platform,
+} from "./platform.js";
 
 interface ResolveManagedCodexOptions {
   override?: string;
@@ -31,4 +38,23 @@ export function resolveManagedCodexInstall(opts: ResolveManagedCodexOptions = {}
   }
 
   return locate();
+}
+
+export interface ManagedCodexInspection {
+  install: CodexInstall;
+  /** Root the next repair patches. It differs from `install.appRoot` after an official Codex update. */
+  currentAppRoot: string;
+}
+
+/** Diagnostics read the recorded managed copy and never copy a Store package. */
+export function inspectManagedCodexInstall(recordedAppRoot: string): ManagedCodexInspection {
+  if (detectPlatform() !== "win32") {
+    const install = locateCodex(recordedAppRoot);
+    return { install, currentAppRoot: install.appRoot };
+  }
+  // A missing override makes locateCodex search again, which copies the Store package.
+  if (!hasUsableWindowsStoreMirror(recordedAppRoot)) {
+    throw new Error(`Managed Codex copy is missing at ${recordedAppRoot}. Run repair.`);
+  }
+  return { install: locateCodex(recordedAppRoot), currentAppRoot: currentWindowsManagedAppRoot() };
 }
