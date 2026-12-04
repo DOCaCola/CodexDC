@@ -68,6 +68,7 @@ interface CodexPlusPlusConfig {
   version: string;
   platform: NodeJS.Platform;
   directoryOpus: boolean;
+  windowsContextMenu: boolean;
   autoUpdate: boolean;
   updateChannel: SelfUpdateChannel;
   updateRepo: string;
@@ -1019,6 +1020,7 @@ function renderConfigPage(
       card.textContent = "";
       renderCodexPlusPlusConfig(card, config as CodexPlusPlusConfig);
       if ((config as CodexPlusPlusConfig).platform === "win32") {
+        integrationsCard.appendChild(windowsContextMenuRow(config as CodexPlusPlusConfig));
         integrationsCard.appendChild(directoryOpusRow(config as CodexPlusPlusConfig));
         integrations.style.display = "";
       }
@@ -1079,6 +1081,19 @@ function directoryOpusRow(config: CodexPlusPlusConfig): HTMLElement {
     await ipcRenderer.invoke("codexpp:set-directory-opus", next);
   });
   toggle.setAttribute("aria-label", "Use Directory Opus");
+  row.querySelector<HTMLElement>("[data-codexpp-row-actions]")?.appendChild(toggle);
+  return row;
+}
+
+function windowsContextMenuRow(config: CodexPlusPlusConfig): HTMLElement {
+  const row = actionRow(
+    "Show Windows context menu",
+    "Adds \"Show Windows context menu\" next to \"Show in File Explorer\" in Codex file and folder menus. It opens the Explorer context menu for that file or folder. Changes apply immediately.",
+  );
+  const toggle = switchControl(config.windowsContextMenu, async (next) => {
+    await ipcRenderer.invoke("codexpp:set-windows-context-menu", next);
+  });
+  toggle.setAttribute("aria-label", "Show Windows context menu");
   row.querySelector<HTMLElement>("[data-codexpp-row-actions]")?.appendChild(toggle);
   return row;
 }

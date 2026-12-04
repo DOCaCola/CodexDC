@@ -7,7 +7,7 @@
  * We are in CJS land here (matches the host's main process and Codex's own
  * code). The renderer-side runtime is bundled separately into preload.js.
  */
-import { app, BrowserView, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, session, shell, webContents } from "electron";
+import { app, BrowserView, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, screen, session, shell, webContents } from "electron";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, randomInt, randomUUID } from "node:crypto";
@@ -64,7 +64,13 @@ import {
   type TweakStorePlatform,
 } from "./tweak-store";
 import { maybeStartBrowserUiServer } from "./browser-ui";
-import { installWindowsFileRevealOverride } from "./windows-file-reveal";
+import {
+  directoryOpusRevealHandler,
+  installWindowsFileRevealOverride,
+  resolveDirectoryOpusRuntime,
+  type FileManagerRevealHandler,
+} from "./windows-file-reveal";
+import { nativeMenuScreenPoint, WindowsShellContextMenu } from "./windows-shell-context-menu";
 
 const userRoot = process.env.CODEXDC_USER_ROOT;
 const runtimeDir = process.env.CODEXDC_RUNTIME;
@@ -147,6 +153,7 @@ if (process.env.CODEXPP_REMOTE_DEBUG === "1") {
 interface PersistedState {
   codexPlusPlus?: {
     directoryOpus?: boolean;
+    windowsContextMenu?: boolean;
     autoUpdate?: boolean;
     safeMode?: boolean;
     updateChannel?: SelfUpdateChannel;
@@ -468,16 +475,35 @@ const nativeBridge = new NativeBridge(log, {
 });
 const owlViews = new Map<string, ManagedOwlView>();
 
-const windowsFileRevealOverride = readState().codexPlusPlus?.directoryOpus === true ? installWindowsFileRevealOverride({
-  shell,
-  spawn: (executable, args, options) => spawn(executable, args, options),
-  logWarning: (message, error) => log("warn", message, error),
-}) : { installed: false, directoryOpusRuntime: null };
-if (windowsFileRevealOverride.installed) {
-  log(
-    "info",
-    `Directory Opus file reveal enabled: ${windowsFileRevealOverride.directoryOpusRuntime}`,
-  );
+if (process.platform === "win32") installWindowsFileReveal();
+
+function installWindowsFileReveal(): void {
+  const logWarning = (message: string, error?: unknown) => log("warn", message, error);
+  const shellContextMenu = new WindowsShellContextMenu({
+    helperPath: join(runtimeDir!, "native", "codexdc-shell-menu.exe"),
+    isEnabled: () => readState().codexPlusPlus?.windowsContextMenu !== false,
+    menuPoint: (event, position) => nativeMenuScreenPoint({ BrowserWindow, screen }, event, position),
+    spawn: (executable, args, options) => spawn(executable, args, options),
+    logWarning,
+  });
+  shellContextMenu.install(ipcMain);
+  const handlers: FileManagerRevealHandler[] = [shellContextMenu.reveal];
+
+  if (readState().codexPlusPlus?.directoryOpus === true) {
+    const directoryOpusRuntime = resolveDirectoryOpusRuntime(process.env);
+    if (directoryOpusRuntime == null) {
+      log("warn", "Directory Opus file reveal is enabled but dopusrt.exe was not found");
+    } else {
+      handlers.push(directoryOpusRevealHandler({
+        runtime: directoryOpusRuntime,
+        spawn: (executable, args, options) => spawn(executable, args, options),
+        logWarning,
+      }));
+      log("info", `Directory Opus file reveal enabled: ${directoryOpusRuntime}`);
+    }
+  }
+
+  installWindowsFileRevealOverride({ shell, handlers, logWarning });
 }
 
 const tweakLifecycleDeps = {
@@ -620,6 +646,7 @@ ipcMain.handle("codexpp:get-config", () => {
     version: CODEXDC_VERSION,
     platform: process.platform,
     directoryOpus: s.codexPlusPlus?.directoryOpus === true,
+    windowsContextMenu: s.codexPlusPlus?.windowsContextMenu !== false,
     autoUpdate: s.codexPlusPlus?.autoUpdate !== false,
     safeMode: s.codexPlusPlus?.safeMode === true,
     updateChannel: s.codexPlusPlus?.updateChannel ?? "stable",
@@ -642,6 +669,14 @@ ipcMain.handle("codexpp:set-directory-opus", (_e, enabled: boolean) => {
   s.codexPlusPlus.directoryOpus = !!enabled;
   writeState(s);
   return { directoryOpus: readState().codexPlusPlus?.directoryOpus === true };
+});
+
+ipcMain.handle("codexpp:set-windows-context-menu", (_e, enabled: boolean) => {
+  const s = readState();
+  s.codexPlusPlus ??= {};
+  s.codexPlusPlus.windowsContextMenu = !!enabled;
+  writeState(s);
+  return { windowsContextMenu: readState().codexPlusPlus?.windowsContextMenu !== false };
 });
 
 ipcMain.handle("codexpp:set-update-config", (_e, config: {

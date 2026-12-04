@@ -1,11 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  directoryOpusRevealHandler,
   installWindowsFileRevealOverride,
   resolveDirectoryOpusRuntime,
+  type FileManagerRevealHandler,
 } from "../src/windows-file-reveal";
 
 const DOPUSRT = "C:\\Program Files\\GPSoftware\\Directory Opus\\dopusrt.exe";
+
+function recordingShell() {
+  const stock = { shown: [] as string[], opened: [] as string[] };
+  const shell = {
+    showItemInFolder(path: string) {
+      stock.shown.push(path);
+    },
+    async openPath(path: string) {
+      stock.opened.push(path);
+      return "stock-result";
+    },
+  };
+  return { shell, stock };
+}
 
 test("resolveDirectoryOpusRuntime finds the standard 64-bit install", () => {
   assert.equal(
@@ -17,122 +33,124 @@ test("resolveDirectoryOpusRuntime finds the standard 64-bit install", () => {
   );
 });
 
-test("Windows file reveal uses Directory Opus to select files", () => {
-  const shell = { showItemInFolder() {}, async openPath() { return ""; } };
-  let launch: { executable: string; args: string[] } | null = null;
-  let unrefCalled = false;
-  const result = installWindowsFileRevealOverride({
+test("showItemInFolder passes the resolved path to the first handler that takes it", () => {
+  const { shell, stock } = recordingShell();
+  const calls: string[] = [];
+  const declining: FileManagerRevealHandler = (path, isDirectory) => {
+    calls.push(`declining ${path} ${isDirectory}`);
+    return false;
+  };
+  const taking: FileManagerRevealHandler = (path, isDirectory) => {
+    calls.push(`taking ${path} ${isDirectory}`);
+    return true;
+  };
+  const unreached: FileManagerRevealHandler = () => {
+    calls.push("unreached");
+    return true;
+  };
+  installWindowsFileRevealOverride({
     shell,
-    platform: "win32",
-    env: { ProgramFiles: "C:\\Program Files" },
-    pathExists: (path) => path === DOPUSRT,
+    handlers: [declining, taking, unreached],
     pathStat: () => ({ isDirectory: () => false }),
-    spawn: (executable, args) => {
-      launch = { executable, args };
-      return { unref: () => { unrefCalled = true; } };
-    },
+  });
+
+  shell.showItemInFolder("C:\\tmp\\..\\tmp\\image.png");
+
+  assert.deepEqual(calls, [
+    "declining C:\\tmp\\image.png false",
+    "taking C:\\tmp\\image.png false",
+  ]);
+  assert.deepEqual(stock.shown, []);
+});
+
+test("showItemInFolder keeps Electron's behavior when no handler takes the path", () => {
+  const { shell, stock } = recordingShell();
+  installWindowsFileRevealOverride({
+    shell,
+    handlers: [() => false],
+    pathStat: () => ({ isDirectory: () => false }),
   });
 
   shell.showItemInFolder("C:\\tmp\\image.png");
 
-  assert.deepEqual(result, { installed: true, directoryOpusRuntime: DOPUSRT });
-  assert.deepEqual(launch, {
-    executable: DOPUSRT,
-    args: ["/acmd", "Go", "C:\\tmp\\image.png", "OPENCONTAINER", "TOFRONT"],
-  });
-  assert.equal(unrefCalled, true);
+  assert.deepEqual(stock.shown, ["C:\\tmp\\image.png"]);
 });
 
-test("Windows file reveal opens directories without OPENCONTAINER", () => {
-  const shell = { showItemInFolder() {}, async openPath() { return ""; } };
-  let args: string[] | null = null;
+test("showItemInFolder logs a failed stat and keeps Electron's behavior", () => {
+  const { shell, stock } = recordingShell();
+  const warnings: string[] = [];
   installWindowsFileRevealOverride({
     shell,
-    platform: "win32",
-    env: { ProgramFiles: "C:\\Program Files" },
-    pathExists: (path) => path === DOPUSRT,
-    pathStat: () => ({ isDirectory: () => true }),
-    spawn: (_executable, spawnArgs) => {
-      args = spawnArgs;
-      return {};
+    handlers: [() => true],
+    pathStat: () => {
+      throw new Error("ENOENT");
     },
+    logWarning: (message) => warnings.push(message),
   });
 
-  shell.showItemInFolder("C:\\tmp");
+  shell.showItemInFolder("C:\\tmp\\missing.png");
 
-  assert.deepEqual(args, ["/acmd", "Go", "C:\\tmp", "TOFRONT"]);
+  assert.deepEqual(warnings, ["File reveal failed for C:\\tmp\\missing.png"]);
+  assert.deepEqual(stock.shown, ["C:\\tmp\\missing.png"]);
 });
 
-test("Windows openPath uses Directory Opus for directories", async () => {
-  let stockOpenPathCalls = 0;
-  const shell = {
-    showItemInFolder() {},
-    async openPath() {
-      stockOpenPathCalls += 1;
-      return "stock-error";
-    },
-  };
-  let args: string[] | null = null;
+test("openPath hands directories to the handlers", async () => {
+  const { shell, stock } = recordingShell();
+  const revealed: Array<[string, boolean]> = [];
   installWindowsFileRevealOverride({
     shell,
-    platform: "win32",
-    env: { ProgramFiles: "C:\\Program Files" },
-    pathExists: (path) => path === DOPUSRT,
+    handlers: [(path, isDirectory) => {
+      revealed.push([path, isDirectory]);
+      return true;
+    }],
     pathStat: () => ({ isDirectory: () => true }),
-    spawn: (_executable, spawnArgs) => {
-      args = spawnArgs;
-      return {};
-    },
   });
 
   const result = await shell.openPath("C:\\tmp");
 
   assert.equal(result, "");
-  assert.equal(stockOpenPathCalls, 0);
-  assert.deepEqual(args, ["/acmd", "Go", "C:\\tmp", "TOFRONT"]);
+  assert.deepEqual(revealed, [["C:\\tmp", true]]);
+  assert.deepEqual(stock.opened, []);
 });
 
-test("Windows openPath preserves host behavior for files", async () => {
-  const stockPaths: string[] = [];
-  const shell = {
-    showItemInFolder() {},
-    async openPath(path: string) {
-      stockPaths.push(path);
-      return "stock-error";
+test("openPath keeps Electron's behavior for files and unhandled directories", async () => {
+  for (const isDirectory of [false, true]) {
+    const { shell, stock } = recordingShell();
+    let handlerCalls = 0;
+    installWindowsFileRevealOverride({
+      shell,
+      handlers: [() => {
+        handlerCalls += 1;
+        return false;
+      }],
+      pathStat: () => ({ isDirectory: () => isDirectory }),
+    });
+
+    const result = await shell.openPath("C:\\tmp\\entry");
+
+    assert.equal(result, "stock-result");
+    assert.deepEqual(stock.opened, ["C:\\tmp\\entry"]);
+    assert.equal(handlerCalls, isDirectory ? 1 : 0);
+  }
+});
+
+test("Directory Opus handler selects files and opens directories", () => {
+  const launches: Array<{ executable: string; args: string[] }> = [];
+  let unrefCalls = 0;
+  const handler = directoryOpusRevealHandler({
+    runtime: DOPUSRT,
+    spawn: (executable, args) => {
+      launches.push({ executable, args });
+      return { unref: () => { unrefCalls += 1; } };
     },
-  };
-  installWindowsFileRevealOverride({
-    shell,
-    platform: "win32",
-    env: { ProgramFiles: "C:\\Program Files" },
-    pathExists: (path) => path === DOPUSRT,
-    pathStat: () => ({ isDirectory: () => false }),
-    spawn: () => ({}),
   });
 
-  const result = await shell.openPath("C:\\tmp\\image.png");
+  assert.equal(handler("C:\\tmp\\image.png", false), true);
+  assert.equal(handler("C:\\tmp", true), true);
 
-  assert.equal(result, "stock-error");
-  assert.deepEqual(stockPaths, ["C:\\tmp\\image.png"]);
-});
-
-test("file reveal leaves the host unchanged when Directory Opus is unavailable", () => {
-  let stockCalls = 0;
-  const stockShowItemInFolder = () => { stockCalls += 1; };
-  const stockOpenPath = async () => "";
-  const shell = { showItemInFolder: stockShowItemInFolder, openPath: stockOpenPath };
-  const result = installWindowsFileRevealOverride({
-    shell,
-    platform: "win32",
-    env: { ProgramFiles: "C:\\Program Files" },
-    pathExists: () => false,
-    spawn: () => ({}),
-  });
-
-  shell.showItemInFolder("C:\\tmp\\image.png");
-
-  assert.deepEqual(result, { installed: false, directoryOpusRuntime: null });
-  assert.equal(shell.showItemInFolder, stockShowItemInFolder);
-  assert.equal(shell.openPath, stockOpenPath);
-  assert.equal(stockCalls, 1);
+  assert.deepEqual(launches, [
+    { executable: DOPUSRT, args: ["/acmd", "Go", "C:\\tmp\\image.png", "OPENCONTAINER", "TOFRONT"] },
+    { executable: DOPUSRT, args: ["/acmd", "Go", "C:\\tmp", "TOFRONT"] },
+  ]);
+  assert.equal(unrefCalls, 2);
 });

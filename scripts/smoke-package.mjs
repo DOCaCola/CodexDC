@@ -31,6 +31,7 @@ try {
       const restart = require(join(process.argv[2], "native", "codexdc_windows_restart.node"));
       restart.unregisterRestart();
       assert.equal(restart.getRestartRegistration(), null);
+      assert.equal(existsSync(join(process.argv[2], "native", "codexdc-shell-menu.exe")), true);
     }
     const { findUpdaterSharedState } = require(join(process.argv[2], "platform", "updater-discovery.js"));
     const { attachManager } = require(join(process.argv[2], "platform", "macos", "index.js"));

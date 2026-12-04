@@ -157,6 +157,12 @@ restart CodexDC after changing the setting. It is off by default and stored as
 `codexPlusPlus.directoryOpus` in `config.json`. Internal `codexPlusPlus` and `codexpp`
 identifiers are retained by the tweak API.
 
+On Windows, Codex file and folder menus that offer **Show in File Explorer** also get
+**Show Windows context menu**. It opens the Explorer context menu for that file or folder,
+including shell extensions such as 7-Zip or Git. Turn it off under **Settings → Codex-DC →
+Desktop Integration → Show Windows context menu**. It is on by default, stored as
+`codexPlusPlus.windowsContextMenu` in `config.json` and applies without a restart.
+
 ## Development
 
 Node 24 is required. Run:
