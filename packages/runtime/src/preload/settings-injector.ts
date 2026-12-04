@@ -7,6 +7,7 @@
 
 import { ipcRenderer } from "electron";
 import { renderBackendSettings } from "./backend-settings";
+import { renderWebAccessSettings } from "./web-access-settings";
 import { placeSettingsGroupsAfterPersonal } from "./settings-sidebar-order";
 import {
   metadataBadgeClass,
@@ -133,6 +134,7 @@ type ActivePage =
   | { kind: "config" }
   | { kind: "store" }
   | { kind: "tweaks" }
+  | { kind: "web-access" }
   | { kind: "registered"; id: string };
 
 interface InjectorState {
@@ -141,7 +143,12 @@ interface InjectorState {
   listedTweaks: ListedTweak[];
   /** Our "Codex-DC" nav group (Config/Tweaks). */
   navGroup: HTMLElement | null;
-  navButtons: { config: HTMLButtonElement; tweaks: HTMLButtonElement; store: HTMLButtonElement } | null;
+  navButtons: {
+    config: HTMLButtonElement;
+    tweaks: HTMLButtonElement;
+    store: HTMLButtonElement;
+    "web-access": HTMLButtonElement;
+  } | null;
   /** Sidebar update pill shown only when GitHub has a newer Codex-DC release. */
   codexPlusPlusUpdateButton: HTMLButtonElement | null;
   /** Our "Tweaks" nav group (per-tweak pages). Created lazily. */
@@ -423,6 +430,7 @@ function injectSettingsNav(): boolean {
   const tweaksBtn = makeSidebarItem("Tweaks", tweaksIconSvg());
   const storeBtn = makeSidebarItem("Tweak Store", storeIconSvg());
   appendSidebarStoreUpdateBadge(storeBtn);
+  const webAccessBtn = makeSidebarItem("Web Access", webAccessIconSvg());
 
   configBtn.addEventListener("click", (e) => {
     e.preventDefault();
@@ -439,15 +447,21 @@ function injectSettingsNav(): boolean {
     e.stopPropagation();
     activatePage({ kind: "store" });
   });
+  webAccessBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    activatePage({ kind: "web-access" });
+  });
 
   group.appendChild(configBtn);
   group.appendChild(tweaksBtn);
   group.appendChild(storeBtn);
+  group.appendChild(webAccessBtn);
   outer.appendChild(group);
   updateStoreUpdateBadge(tweakStore.updateCount());
 
   state.navGroup = group;
-  state.navButtons = { config: configBtn, tweaks: tweaksBtn, store: storeBtn };
+  state.navButtons = { config: configBtn, tweaks: tweaksBtn, store: storeBtn, "web-access": webAccessBtn };
   plog("nav group injected", { outerTag: outer.tagName });
   syncPagesGroup();
   return true;
@@ -785,15 +799,12 @@ function appendSidebarStoreUpdateBadge(btn: HTMLButtonElement): void {
 }
 
 /** Internal key for the built-in nav buttons. */
-type BuiltinPage = "config" | "tweaks" | "store";
+type BuiltinPage = "config" | "tweaks" | "store" | "web-access";
 
 function setNavActive(active: ActivePage | null): void {
   // Built-in (Config/Tweaks) buttons.
   if (state.navButtons) {
-    const builtin: BuiltinPage | null =
-      active?.kind === "config" ? "config" :
-      active?.kind === "tweaks" ? "tweaks" :
-      active?.kind === "store" ? "store" : null;
+    const builtin: BuiltinPage | null = active === null || active.kind === "registered" ? null : active.kind;
     for (const [key, btn] of Object.entries(state.navButtons) as [BuiltinPage, HTMLButtonElement][]) {
       applyNavActive(btn, key === builtin);
     }
@@ -973,21 +984,33 @@ function rerender(): void {
 
   const title =
     ap.kind === "tweaks" ? "Tweaks" :
-    ap.kind === "store" ? "Tweak Store" : "Codex-DC";
+    ap.kind === "store" ? "Tweak Store" :
+    ap.kind === "web-access" ? "Web Access" : "Codex-DC";
   const subtitle =
     ap.kind === "tweaks"
       ? "Manage your installed Codex-DC tweaks."
       : ap.kind === "store"
         ? "Install reviewed tweaks pinned to approved GitHub commits."
-        : "Checking installed Codex-DC version.";
+        : ap.kind === "web-access"
+          ? "Use Codex-DC from a web browser on this computer or another device."
+          : "Checking installed Codex-DC version.";
   const root = panelShell(title, subtitle);
   host.appendChild(root.outer);
   if (ap.kind === "tweaks") renderTweaksPage(root.sectionsWrap);
   else if (ap.kind === "store") renderTweakStorePage(root.sectionsWrap, root.headerActions);
+  else if (ap.kind === "web-access") renderWebAccessPage(root.sectionsWrap);
   else renderConfigPage(root.sectionsWrap, root.subtitle);
 }
 
 // ───────────────────────────────────────────────────────────── pages ──
+
+function renderWebAccessPage(sectionsWrap: HTMLElement): void {
+  const card = roundedCard();
+  const body = document.createElement("div");
+  renderWebAccessSettings(body);
+  card.appendChild(body);
+  sectionsWrap.appendChild(card);
+}
 
 function renderConfigPage(
   sectionsWrap: HTMLElement,
@@ -2663,6 +2686,17 @@ function storeIconSvg(): string {
     `<path d="M4 8.2 5.1 4.5A1.5 1.5 0 0 1 6.55 3.4h6.9a1.5 1.5 0 0 1 1.45 1.1L16 8.2" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>` +
     `<path d="M4.5 8h11v7.5A1.5 1.5 0 0 1 14 17H6a1.5 1.5 0 0 1-1.5-1.5V8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>` +
     `<path d="M7.5 8v1a2.5 2.5 0 0 0 5 0V8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>` +
+    `</svg>`
+  );
+}
+
+function webAccessIconSvg(): string {
+  // Globe glyph. 20x20 currentColor.
+  return (
+    `<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" class="icon-sm inline-block align-middle" aria-hidden="true">` +
+    `<circle cx="10" cy="10" r="7" stroke="currentColor" stroke-width="1.5"/>` +
+    `<path d="M3 10h14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>` +
+    `<path d="M10 3c-1.9 2-2.8 4.3-2.8 7s.9 5 2.8 7c1.9-2 2.8-4.3 2.8-7s-.9-5-2.8-7Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>` +
     `</svg>`
   );
 }

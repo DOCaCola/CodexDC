@@ -32,7 +32,7 @@ function backend<T = BackendStatus>(action: string, arg?: string): Promise<T> {
 }
 
 const shortVersion = (version: string) => version.replace(/^codex-cli\s+/, "");
-const errorText = (error: unknown) =>
+export const errorText = (error: unknown) =>
   String(error).replace(/^Error: Error invoking remote method '[^']+': (Error: )?/, "");
 // Rows and buttons use display utilities, which take precedence over the hidden attribute.
 const reveal = (element: HTMLElement, shown: boolean) => { element.style.display = shown ? "" : "none"; };

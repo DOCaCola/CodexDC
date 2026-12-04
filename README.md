@@ -92,6 +92,21 @@ or **Local path** in Setup before installing. There is no automatic fallback.
 Missing releases or failed validation produce a clear error and retain your selection.
 The startup probe does not certify every desktop feature against every CLI version.
 
+## Web access
+
+Use **Settings → Codex-DC → Web Access** to open the running CodexDC in a web browser.
+Set a password of at least 8 characters, turn **Web access** on, then open
+`http://localhost:8765/` (the port is configurable). Each browser tab runs on a hidden
+CodexDC window, so threads, settings and accounts are those of the desktop. Up to 8 tabs
+can be connected at once. Sign-ins last 30 days and end when CodexDC quits or the
+password changes. Repeated wrong passwords are delayed.
+
+**Allow other devices** also listens on the local network. Web access uses plain HTTP,
+so only enable it on a trusted network or over a VPN. Desktop-only features such as
+native drag and drop, context menus and local file previews are unavailable in the browser.
+Web access is off by default, stored as `webAccess` in `config.json` (the password as a
+scrypt hash), and does not run in safe mode.
+
 ## Desktop updates and recovery
 
 The **CodexDC patcher** checks for newer stable releases when CodexDC launches,

@@ -63,7 +63,9 @@ import {
   type TweakStoreRegistry,
   type TweakStorePlatform,
 } from "./tweak-store";
-import { maybeStartBrowserUiServer } from "./browser-ui";
+import { DEFAULT_WEB_ACCESS_PORT, WebAccessServer, type WebAccessSettings } from "./web-access/server";
+import { hashPassword, type PasswordHash } from "./web-access/auth";
+import type { HostWindowManager } from "./web-access/host-window";
 import {
   directoryOpusRevealHandler,
   installWindowsFileRevealOverride,
@@ -165,6 +167,12 @@ interface PersistedState {
   tweaks?: Record<string, { enabled?: boolean }>;
   /** Cached GitHub release checks. Runtime never auto-installs updates. */
   tweakUpdateChecks?: Record<string, TweakUpdateCheck>;
+  webAccess?: {
+    enabled?: boolean;
+    port?: number;
+    allowNetwork?: boolean;
+    password?: PasswordHash;
+  };
 }
 
 interface CodexPlusPlusUpdateCheck {
@@ -401,11 +409,14 @@ interface CodexWindowServices {
   windowManager?: {
     createWindow?: (opts: Record<string, unknown>) => Promise<Electron.BrowserWindow | null>;
     getPrimaryWindow?: () => Electron.BrowserWindow | null;
+    getRendererPreferences?: (appearance: string) => Electron.WebPreferences;
     registerWindow?: (
       windowLike: CodexWindowLike,
       hostId: string,
       primary: boolean,
       appearance: string,
+      /** Subscribes the window to app-server events. */
+      appServerEvents?: "all",
     ) => void;
     options?: {
       allowDevtools?: boolean;
@@ -428,8 +439,8 @@ interface CodexWindowLike {
   hide?(): void;
   getBounds?(): Electron.Rectangle;
   getContentBounds?(): Electron.Rectangle;
-  getSize?(): [number, number];
-  getContentSize?(): [number, number];
+  getSize?(): number[];
+  getContentSize?(): number[];
   setTitle?(title: string): void;
   getTitle?(): string;
   setRepresentedFilename?(filename: string): void;
@@ -538,10 +549,7 @@ app.whenReady().then(() => {
     return;
   }
   registerPreload(session.defaultSession, "defaultSession");
-  maybeStartBrowserUiServer({
-    getWindowServices: getCodexWindowServices,
-    log,
-  });
+  void webAccess.configure(readWebAccessSettings());
 });
 
 app.on("session-created", (s) => {
@@ -618,6 +626,82 @@ ipcMain.handle("codexdc:backend", async (_event, action: string, provider?: stri
     activeExecutable: process.env.CODEX_CLI_PATH ?? null,
     activeVersion: getCodexWindowServices()?.appServerClient?.getAppServerVersion() ?? null,
   } : result;
+});
+
+const webAccess = new WebAccessServer({
+  webviewRoot: desktopWebviewRoot(),
+  clientScriptPath: join(runtimeDir, "web-access-client.js"),
+  windowManager: () => {
+    const services = getCodexWindowServices();
+    const windowManager = services?.windowManager;
+    const createFreshWindow = services?.createFreshWindow;
+    if (!createFreshWindow || !windowManager?.getRendererPreferences || !windowManager.registerWindow) {
+      throw new Error("Codex is still starting. Reload in a moment.");
+    }
+    return {
+      getRendererPreferences: windowManager.getRendererPreferences.bind(windowManager),
+      registerWindow: windowManager.registerWindow.bind(windowManager),
+      openDesktopWindow: () => void createFreshWindow(),
+    } satisfies HostWindowManager;
+  },
+  log,
+});
+
+/** The directory the desktop serves as app://-/, using the same lookup as the desktop. */
+function desktopWebviewRoot(): string {
+  const archive = join(process.resourcesPath, "webview.asar");
+  return existsSync(archive) ? join(archive, "webview") : join(process.resourcesPath, "app.asar", "webview");
+}
+
+function readWebAccessSettings(): WebAccessSettings {
+  const saved = readState().webAccess;
+  return {
+    enabled: saved?.enabled === true,
+    port: saved?.port ?? DEFAULT_WEB_ACCESS_PORT,
+    allowNetwork: saved?.allowNetwork === true,
+    password: saved?.password ?? null,
+  };
+}
+
+ipcMain.handle("codexdc:web-access", async (_event, action: string, value?: unknown) => {
+  if (action === "open") {
+    const [localUrl] = webAccess.status().urls;
+    if (!localUrl) throw new Error("Web access is not running.");
+    await shell.openExternal(localUrl);
+  } else if (action !== "status") {
+    const state = readState();
+    const saved = (state.webAccess ??= {});
+    switch (action) {
+      case "set-enabled":
+        if (value === true && !saved.password) throw new Error("Set a password first.");
+        saved.enabled = value === true;
+        break;
+      case "set-password":
+        saved.password = await hashPassword(String(value));
+        break;
+      case "set-allow-network":
+        saved.allowNetwork = value === true;
+        break;
+      case "set-port": {
+        const port = Number(value);
+        if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("Use a port from 1024 to 65535.");
+        saved.port = port;
+        break;
+      }
+      default:
+        throw new Error("Unknown web access action");
+    }
+    writeState(state);
+    await webAccess.configure(readWebAccessSettings());
+  }
+  const settings = readWebAccessSettings();
+  return {
+    enabled: settings.enabled,
+    port: settings.port,
+    allowNetwork: settings.allowNetwork,
+    passwordSet: settings.password !== null,
+    ...webAccess.status(),
+  };
 });
 
 ipcMain.handle("codexpp:list-tweaks", async () => {

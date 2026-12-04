@@ -44,6 +44,16 @@ await build({
 console.log("[bundle] preload + main bundled");
 
 await build({
+  entryPoints: [resolve(root, "src/web-access/client.ts")],
+  bundle: true,
+  outfile: resolve(root, "dist/web-access-client.js"),
+  platform: "browser",
+  target: "es2022",
+  format: "iife",
+  logLevel: "info",
+});
+
+await build({
   entryPoints: [resolve(root, "src/desktop-bootstrap.ts")],
   bundle: true,
   outfile: resolve(root, "dist/desktop-bootstrap.js"),
