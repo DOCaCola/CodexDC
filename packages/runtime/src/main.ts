@@ -1552,13 +1552,13 @@ async function fetchManifestAtCommit(repo: string, commitSha: string): Promise<P
 }
 
 function extractTarArchive(archive: string, targetDir: string): void {
-  tar.t({ file: archive, sync: true, onReadEntry(entry) {
+  tar.listSync({ file: archive, onEntry(entry) {
     if (entry.path.includes("\\") || entry.path.startsWith("/") || entry.path.includes(":") ||
         entry.path.split("/").includes("..") || !["File", "Directory"].includes(entry.type)) {
       throw new Error("Unsafe tweak archive entry");
     }
   } });
-  tar.x({ file: archive, cwd: targetDir, sync: true, strict: true, preservePaths: false });
+  tar.extractSync({ file: archive, cwd: targetDir, strict: true, preservePaths: false });
 }
 
 function validateStoreTweakSource(entry: TweakStoreEntry, source: string): void {

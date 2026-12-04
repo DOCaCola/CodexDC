@@ -94,7 +94,7 @@ export async function extractPackage(archive: string, root: string): Promise<voi
   // Validate the whole archive before creating any entries.
   let invalid: Error | undefined;
   const seen = new Set<string>();
-  await tar.t({ file: archive, strict: true, onReadEntry(entry) {
+  await tar.list({ file: archive, strict: true, onEntry(entry) {
     try {
       const key = containedArchivePath(root, entry.path).toLowerCase();
       if (seen.has(key)) throw new Error(`Duplicate archive entry: ${entry.path}`);
@@ -103,5 +103,5 @@ export async function extractPackage(archive: string, root: string): Promise<voi
     } catch (error) { invalid ??= error as Error; }
   } });
   if (invalid) throw invalid;
-  await tar.x({ file: archive, cwd: root, strict: true, preservePaths: false, noChmod: false });
+  await tar.extract({ file: archive, cwd: root, strict: true, preservePaths: false, chmod: true });
 }
