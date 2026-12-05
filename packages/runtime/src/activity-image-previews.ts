@@ -6,104 +6,83 @@ type Rewrite = readonly [pattern: RegExp, replace: (groups: Captures, match: str
 const RENDERER_SCHEME = "app";
 const RENDERER_ASSET_HOST = "-";
 const ident = String.raw`[$\w]+`;
-const imageViewVersion = "image-view:";
+const imageViewVersion = '"codexdc-viewed-image"';
 
-// An image-view tool call only records the path it viewed. Once that file has
-// been modified after the call completed, its current bytes no longer show what
-// the agent saw, so the preview is dropped instead of rendering the new image.
-// The latest view of a file therefore shows its current state, and earlier
-// views of a file that changed since disappear.
-//
-// Each patch is applied to a chunk only when all of its rewrites match. A
-// missing patch makes the others fall back to Codex's own behaviour, which
-// shows the current file. Rspack duplicates the query module across chunks, so
-// every copy is patched on its own when Codex serves it.
+// Tag just the gallery opened by a Viewed images card. Both its thumbnail
+// and its dialog already read the file through the same workspace query.
 const patches = [
   {
-    name: "stale-image-view-items",
-    matches: (source: string) => source.includes('type:"image-view",') && source.includes("itemTimingsById"),
+    name: "image-view-card",
+    matches: (source: string) => source.includes("localConversation.imageView.previewAlt") && source.includes("useImageDialog:"),
     rewrites: [[
-      new RegExp(
-        String.raw`case"imageView":if\(null!=(?<group>${ident})\)\{\k<group>\.imageCount\+=1,\k<group>\.imagePaths\.push\((?<item>${ident})\.path\);break\}` +
-          String.raw`\k<group>=\{type:"image-view",id:\k<item>\.id,imageCount:1,imagePaths:\[\k<item>\.path\]\},(?<list>${ident})\.push\(\k<group>\)` +
-          String.raw`(?=[^]{0,200}?\}let ${ident}="id"in ${ident}\?(?<turn>${ident})\.itemTimingsById)`,
-      ),
-      ({ group, item, list, turn }: Captures) => {
-        const viewedAtMs = `${item}.completedAtMs??${turn}.itemTimingsById?.[${item}.id]?.completedAtMs`;
-        return `case"imageView":if(null!=${group}){${group}.imageCount+=1,${group}.imagePaths.push(${item}.path),${group}.imageViewedAtMs.push(${viewedAtMs});break}` +
-          `${group}={type:"image-view",id:${item}.id,imageCount:1,imagePaths:[${item}.path],imageViewedAtMs:[${viewedAtMs}]},${list}.push(${group})`;
-      },
+      new RegExp(String.raw`\.BW,\{srcs:${ident},(?=[^{}]{0,240}?viewedImages:${ident},useImageDialog:)`),
+      (_groups: Captures, match: string) => `${match}codexdcViewedImage:!0,`,
     ]],
   },
   {
-    name: "stale-image-view-card",
-    matches: (source: string) => source.includes("localConversation.imageView.previewAlt") && source.includes(".imagePaths"),
-    rewrites: [[
-      new RegExp(String.raw`(?<item>${ident})\.imagePaths\?\?\[\][^]{0,600}?\.BW,\{srcs:${ident},(?=[^{}]{0,200}?useImageDialog:)`),
-      ({ item }: Captures, match: string) => `${match}imageViewedAtMs:${item}.imageViewedAtMs,`,
-    ]],
-  },
-  {
-    name: "stale-image-view-gallery",
+    name: "image-view-gallery",
     matches: (source: string) => source.includes('gallery:{kind:"viewer"') && source.includes("availableImageCount:"),
     rewrites: [[
-      new RegExp(
-        String.raw`let (?<src>${ident})=${ident}\[(?<index>${ident})\],[^;]{0,80};` +
-          String.raw`return\(0,${ident}\.jsx\)\(${ident},\{\.\.\.(?<props>${ident}),frame:${ident},src:\k<src>,(?=gallery:\{kind:"thumbnail")`,
-      ),
-      ({ index, props }: Captures, match: string) => `${match}viewedAtMs:${props}.imageViewedAtMs?.[${index}],`,
-    ], [
-      new RegExp(String.raw`\(0,${ident}\.jsx\)\(${ident},\{\.\.\.(?<props>${ident}),src:(?<selection>${ident})\.src,(?=[^{}]{0,120}?gallery:\{kind:"viewer")`),
-      ({ props, selection }: Captures, match: string) => `${match}viewedAtMs:${props}.imageViewedAtMs?.[${selection}.index],`,
-    ], [
       new RegExp(String.raw`\{src:${ident},conversationId:${ident},imageLocation:${ident},chatGptConversationId:${ident},hostId:${ident},alt:${ident},availableImageCount:`),
-      (_groups: Captures, match: string) => `{viewedAtMs:imageViewedAtMs,${match.slice(1)}`,
+      (_groups: Captures, match: string) => `{codexdcViewedImage,${match.slice(1)}`,
     ], [
-      new RegExp(String.raw`(?<read>${ident})=\(0,(?<hook>${ident}\.${ident})\)\((?<location>${ident}),(?<version>null==${ident}\?void 0:${ident}\?\.dataUpdatedAt)\)`),
-      ({ read, hook, location, version }: Captures) =>
-        `${read}=(0,${hook})(${location},null!=imageViewedAtMs?"${imageViewVersion}"+imageViewedAtMs:${version}),staleImageView=${read}.staleImageView`,
-    ], [
-      new RegExp(String.raw`(?<start>\(0,${ident}\.useEffect\)\(${ident},${ident}\),${ident}\)\{let ${ident},${ident},${ident};return )(?<gallery>${ident})\?\.kind==="viewer"\?null:`),
-      ({ start, gallery }: Captures) => `${start}${gallery}?.kind==="viewer"||staleImageView?null:`,
+      new RegExp(String.raw`(?<read>\(0,${ident}\.${ident}\)\((?<location>${ident}),)(?<version>null==${ident}\?void 0:${ident}\?\.dataUpdatedAt)\)`),
+      ({ read, location, version }: Captures) => `${read}codexdcViewedImage&&${location}!=null?${imageViewVersion}:${version})`,
     ]],
   },
   {
-    name: "stale-image-view-query",
+    name: "image-view-query",
     matches: (source: string) => source.includes('"sent-image-original"'),
     rewrites: [[
       new RegExp(
-        String.raw`(?<gitQuery>let (?<files>${ident})=(?<services>${ident})\.appServices\?\.gitFiles;if\(null==\k<files>\)throw Error\("Git file reads are unavailable"\);` +
-          String.raw`return\(0,(?<abortable>${ident}\.${ident})\)\(\k<files>\.readBinary\(${ident}\),${ident}\)\}\}\)\),)(?<builder>[^]{0,400}?)` +
-          String.raw`(?<original>if\(null!=(?<version>${ident})\)return\{\.\.\.\(0,(?<options>${ident}\.${ident})\)\((?<params>${ident}),\["sent-image-original",\k<version>\]\),gcTime:0\};)`,
+        String.raw`(?<builder>thumbnailVersion:(?<version>${ident}),\.\.\.${ident}\},\{get:(?<get>${ident})\}\)=>\{[^]{0,450}?)` +
+          String.raw`(?<original>if\(null!=\k<version>\)return\{\.\.\.\(0,(?<options>${ident}\.${ident})\)\((?<file>${ident}),\["sent-image-original",\k<version>\]\),gcTime:0\};)`,
       ),
-      ({ gitQuery, services, abortable, builder, original, version, options, params }: Captures) => {
-        // Read before inspecting so a write that lands during the read always
-        // shows up as a newer modification time. Like Codex's own query, the
-        // result is discarded on unmount, so every mount checks the file again
-        // and a preview never keeps showing bytes the file no longer has.
-        const imageViewQuery =
-          `imageViewQuery=(file,viewedAtMs)=>{let query=(0,${options})(file,["image-view",viewedAtMs]);` +
-          `return{...query,gcTime:0,queryFn:async context=>{let contents=await query.queryFn(context),inspect=${services}.appServices.workspaceFiles.inspect;` +
-          `if(null==inspect)throw Error("File inspection is unavailable for this host.");` +
-          `let{mtimeMs}=await(0,${abortable})(inspect({hostId:file.hostId,path:file.path,bypassCache:!0}),context.signal);` +
-          `return mtimeMs>viewedAtMs?{contentsBase64:null,staleImageView:!0}:contents}}},`;
-        const imageViewBranch =
-          `if("string"==typeof ${version}&&${version}.startsWith("${imageViewVersion}"))` +
-          `return imageViewQuery(${params},Number(${version}.slice(${imageViewVersion.length})));`;
-        return `${gitQuery}${imageViewQuery}${builder}${imageViewBranch}${original}`;
-      },
-    ], [
-      new RegExp(String.raw`let ${ident}=${ident}\?${ident}\?\.contentsBase64:(?<data>${ident})\?\.contentsBase64,`),
-      ({ data }: Captures, match: string) =>
-        `if(${data}?.staleImageView)return{dataUrl:null,isLoading:!1,isError:!1,staleImageView:!0};${match}`,
+      ({ builder, original, version, get, options, file }: Captures) =>
+        `${builder}if(${version}===${imageViewVersion})return{...(0,${options})(${file},[${imageViewVersion}],${get}),gcTime:0,refetchOnMount:"always"};${original}`,
     ]],
   },
 ] satisfies { name: string; matches: (source: string) => boolean; rewrites: Rewrite[] }[];
+
+// Use the same host RPC subscription and scoped atom as Codex's inline audio
+// previews. The atom is shared by host and path. Its disposer releases the
+// native watch when the last mounted preview stops observing it.
+function patchWorkspaceFiles(source: string): string | null {
+  const subscription = source.match(new RegExp(
+    String.raw`return ${ident}\.onRpcBroken\([^;]{0,180}?\}\)\}${ident}\.d\(${ident},\{\},\{(?<subscribe>${ident}):${ident},${ident}:function\(${ident},${ident}\)\{let ${ident}=${ident}\?\.distinguishPending`,
+  ));
+  if (!subscription?.groups || subscription.index === undefined) return null;
+  const factory = source.lastIndexOf(":(function(", subscription.index);
+  const module = source.slice(0, factory).match(/[$\w]+$/)?.[0];
+  if (!module) return null;
+  const { subscribe } = subscription.groups;
+  return applyRewrites(source, [[
+    new RegExp(
+      String.raw`function (?<options>${ident})\((?<file>${ident}),(?<key>${ident})\)\{return\{queryKey:(?<queryKey>${ident})\(\k<file>,\k<key>\),queryFn:[^{}]*\{signal:${ident}\}[^;]+?staleTime:5e3\}\}` +
+        String.raw`let ${ident}=\(0,(?<atoms>${ident})\.vU\)\((?<scope>${ident}\.u),${ident}=>\k<options>\(${ident}\)\);function ${ident}\(${ident}\)\{return \k<queryKey>\(${ident},"open-file-preview"\)\}(?<loader>${ident})\.d\(`,
+    ),
+    ({ options, file, key, atoms, scope, loader }, match) => {
+      const revision = `const codexdcImageRevision=(0,${atoms}.A4)(${scope},()=>0,({hostId,path},{scope,set})=>{let revision=0;` +
+        `return ${loader}(${JSON.stringify(module)}).${subscribe}(scope,hostId,(client,_,notify)=>client.rpc.watchFile(path,()=>notify()),()=>set(++revision),()=>{})});`;
+      // Attached and environment files have their own read context and may
+      // have no corresponding path on the host. Always keep their native read.
+      const watch = `if(${key}?.[0]===${imageViewVersion}&&!${file}.attachedFile&&${file}.environmentId==null)` +
+        `${key}=[...${key},get(codexdcImageRevision,{hostId:${file}.hostId,path:${file}.path})];`;
+      const signature = `function ${options}(${file},${key}){`;
+      return revision + match.replace(signature, `function ${options}(${file},${key},get){${watch}`);
+    },
+  ]]);
+}
 
 /** Applies the patches whose code this renderer chunk contains and names those whose code changed shape. */
 export function patchActivityImagePreviews(source: string): { source: string; failed: string[] } {
   const failed: string[] = [];
   let patched = source;
+  if (source.includes('"workspace-file-binary"') && source.includes("Binary file reads are not supported by this host")) {
+    const workspace = patchWorkspaceFiles(source);
+    if (workspace == null) failed.push("image-view-file-watch");
+    else patched = workspace;
+  }
   for (const { name, matches, rewrites } of patches) {
     if (!matches(source)) continue;
     const rewritten = applyRewrites(patched, rewrites);
