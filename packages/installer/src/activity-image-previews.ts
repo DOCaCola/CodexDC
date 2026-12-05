@@ -31,22 +31,35 @@ const patches = [
   },
   {
     name: "attachment-gallery",
-    matches: (source: string) => source.includes("BW:function") && source.includes("previewFrameClassName:") && source.includes('"sent-image-thumbnail"'),
+    // Gallery sources are paths, or {id,path} for viewed images so each tool call keeps its own snapshot.
+    matches: (source: string) => source.includes("BW:function") && source.includes("renderThumbnail:") && source.includes('"sent-image-thumbnail"'),
     rewrites: [[
-      new RegExp(String.raw`BW:function\(${ident}\)\{(?=let [^{};]+,\{srcs:)`),
-      (_groups: Captures, match: string) => `${match}const imageKey=source=>typeof source==="string"?source:source.id;`,
+      new RegExp(String.raw`BW:function\(${ident}\)\{(?=let [^{}]+\{srcs:)`),
+      (_groups: Captures, match: string) =>
+        `${match}const imagePath=source=>typeof source==="string"?source:source.path,` +
+        `imageViewIdOf=source=>typeof source==="string"?void 0:source.id,` +
+        `imageKey=source=>typeof source==="string"?source:source.id;`,
     ], [
       new RegExp(String.raw`\((?<src>${ident}),(?<index>${ident})\)=>(?<unavailable>${ident})\[\k<index>\]===\k<src>\?\[\]:\[\k<index>\]`),
       ({ src, index, unavailable }: Captures) => `(${src},${index})=>${unavailable}[${index}]===imageKey(${src})?[]:[${index}]`,
     ], [
-      new RegExp(String.raw`(?<start>\((?<src>${ident}),${ident}\)=>\(0,${ident}\.jsx\)\(${ident},\{)src:\k<src>,(?=conversationId:${ident},imageLocation:${ident},hostId:${ident},alt:${ident},availableImageCount:)`),
-      ({ start, src }: Captures) => `${start}src:typeof ${src}==="string"?${src}:${src}.path,imageViewId:typeof ${src}==="string"?void 0:${src}.id,`,
+      new RegExp(String.raw`(?<start>let (?<src>${ident})=${ident}\[${ident}\],${ident}=\(0,${ident}\.${ident}\)\()\k<src>\)\?`),
+      ({ start, src }: Captures) => `${start}imagePath(${src}))?`,
+    ], [
+      new RegExp(String.raw`(?<start>\{\.\.\.${ident},frame:${ident},)src:(?<src>${ident}),(?=gallery:\{kind:"thumbnail")`),
+      ({ start, src }: Captures) => `${start}src:imagePath(${src}),imageViewId:imageViewIdOf(${src}),`,
+    ], [
+      new RegExp(String.raw`(?<start>\{\.\.\.${ident},)src:(?<viewer>${ident})\.src,(?=onPreviewAvailabilityChange:)`),
+      ({ start, viewer }: Captures) => `${start}src:imagePath(${viewer}.src),imageViewId:imageViewIdOf(${viewer}.src),`,
+    ], [
+      new RegExp(String.raw`sources:(?<srcs>${ident}),(?=previewOpen:)`),
+      ({ srcs }: Captures) => `sources:${srcs}.map(imageKey),`,
     ], [
       new RegExp(String.raw`if\((?<available>${ident})===\((?<previous>${ident})\[(?<index>${ident})\]!==(?<src>${ident})\)\)return \k<previous>;let (?<next>${ident})=\[\.\.\.\k<previous>\];return \k<next>\[\k<index>\]=\k<available>\?void 0:\k<src>,\k<next>`),
       ({ available, previous, index, src, next }: Captures) =>
         `const key=imageKey(${src});if(${available}===(${previous}[${index}]!==key))return ${previous};let ${next}=[...${previous}];return ${next}[${index}]=${available}?void 0:key,${next}`,
     ], [
-      new RegExp(String.raw`(?<start>disableOpenAnimation:!0\},\x60\$\{${ident}\}:)\$\{(?<src>${ident})\}(?=\x60)`),
+      new RegExp(String.raw`(?<start>onPreviewAvailabilityChange:${ident}=>${ident}\(${ident},(?<src>${ident}),${ident}\)\},\x60\$\{${ident}\}:)\$\{\k<src>\}(?=\x60)`),
       ({ start, src }: Captures) => `${start}\${imageKey(${src})}`,
     ], [
       new RegExp(String.raw`\{src:${ident},conversationId:${ident},imageLocation:${ident},chatGptConversationId:${ident},hostId:${ident},alt:${ident},availableImageCount:`),
@@ -65,9 +78,10 @@ const patches = [
     name: "worktree-image-query",
     matches: (source: string) => source.includes('"sent-image-original"'),
     rewrites: [[
-      new RegExp(String.raw`null!=(?<version>${ident})\?\{\.\.\.\(0,(?<workspace>${ident})\.(?<options>${ident})\)\((?<params>${ident}),\["sent-image-original",\k<version>\]\),gcTime:0\}:`),
+      // Codex returns these options from a ternary or an if statement, so only the object expression is rewritten.
+      new RegExp(String.raw`\{\.\.\.\(0,(?<workspace>${ident})\.(?<options>${ident})\)\((?<params>${ident}),\["sent-image-original",(?<version>${ident})\]\),gcTime:0\}`),
       ({ version, workspace, options, params }: Captures, match: string) =>
-        `typeof ${version}==="string"&&${version}.startsWith(${viewQueryPrefix})?{...(0,${workspace}.${options})(${params},${version}),staleTime:1/0}:${match}`,
+        `(typeof ${version}==="string"&&${version}.startsWith(${viewQueryPrefix})?{...(0,${workspace}.${options})(${params},${version}),staleTime:1/0}:${match})`,
     ]],
   },
   {

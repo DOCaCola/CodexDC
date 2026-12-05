@@ -60,6 +60,21 @@ test("accepts reordered Windows integrity fields and leaves matching hashes unch
   );
 });
 
+test("updates the webview.asar integrity entry without touching app.asar", () => {
+  const WEBVIEW = "2".repeat(64);
+  withTempExecutable(
+    (executable) => {
+      const plan = prepareIntegrityUpdate(fakeWindowsInstall(executable), WEBVIEW, { archive: "webview.asar" });
+      assert.ok(plan);
+      assert.equal(plan.write(PATCHED).previousHash, WEBVIEW);
+      assert.deepEqual(getWindowsEmbeddedAsarIntegrity(executable, "webview.asar"), { algorithm: "SHA256", hash: PATCHED });
+      assert.deepEqual(getWindowsEmbeddedAsarIntegrity(executable), { algorithm: "SHA256", hash: ORIGINAL });
+    },
+    `{"file":"resources\\\\app.asar","alg":"SHA256","value":"${ORIGINAL}"},` +
+      `{"file":"resources\\\\webview.asar","alg":"SHA256","value":"${WEBVIEW}"}`,
+  );
+});
+
 test("returns null when a Windows executable has no embedded ASAR integrity entry", () => {
   const root = mkdtempSync(join(tmpdir(), "codexpp-integrity-"));
   try {

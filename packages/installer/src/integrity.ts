@@ -22,6 +22,9 @@ export interface IntegrityEntry {
   hash: string;
 }
 
+/** Archives under the app's resources directory that the host verifies. */
+export type IntegrityArchive = "app.asar" | "webview.asar";
+
 export interface IntegrityUpdateResult extends IntegrityEntry {
   location: "plist" | "windows-pe";
   previousHash: string;
@@ -44,12 +47,12 @@ interface PeSectionRange {
 }
 
 const SHA256_RE = /^[0-9a-f]{64}$/i;
-const WINDOWS_ASAR_FILE = "resources/app.asar";
-const WINDOWS_FILE_MARKER_RE =
-  /"file"\s*:\s*"resources(?:\\\\|\/)app\.asar"/gi;
 const WINDOWS_VALUE_RE = /"value"\s*:\s*"([0-9a-f]{64})"/i;
 
-export function getIntegrity(install: CodexInstall): IntegrityEntry | null {
+export function getIntegrity(
+  install: CodexInstall,
+  archive: IntegrityArchive = "app.asar",
+): IntegrityEntry | null {
   if (install.platform === "darwin" && install.metaPath) {
     const pl = readPlist(install.metaPath);
     const block = pl["ElectronAsarIntegrity"] as
@@ -57,10 +60,10 @@ export function getIntegrity(install: CodexInstall): IntegrityEntry | null {
       | undefined;
     if (!block) return null;
     prepareMacIntegrityDigest(install.appRoot, block);
-    return block["Resources/app.asar"] ?? null;
+    return block[`Resources/${archive}`] ?? null;
   }
   if (install.platform === "win32") {
-    return getWindowsEmbeddedAsarIntegrity(install.executable);
+    return getWindowsEmbeddedAsarIntegrity(install.executable, archive);
   }
   return null;
 }
@@ -68,6 +71,7 @@ export function getIntegrity(install: CodexInstall): IntegrityEntry | null {
 export function setIntegrity(
   install: CodexInstall,
   hash: string,
+  archive: IntegrityArchive = "app.asar",
 ): IntegrityUpdateResult | null {
   assertSha256(hash);
   if (install.platform === "darwin" && install.metaPath) {
@@ -75,8 +79,9 @@ export function setIntegrity(
     const existing =
       (pl["ElectronAsarIntegrity"] as Record<string, IntegrityEntry>) ?? {};
     const updateDigest = prepareMacIntegrityDigest(install.appRoot, existing);
-    const previousHash = existing["Resources/app.asar"]?.hash ?? hash;
-    existing["Resources/app.asar"] = { algorithm: "SHA256", hash };
+    const key = `Resources/${archive}`;
+    const previousHash = existing[key]?.hash ?? hash;
+    existing[key] = { algorithm: "SHA256", hash };
     pl["ElectronAsarIntegrity"] = existing;
     updateDigest?.(existing);
     writePlist(install.metaPath, pl);
@@ -89,7 +94,7 @@ export function setIntegrity(
     };
   }
   if (install.platform === "win32") {
-    return setWindowsEmbeddedAsarIntegrity(install.executable, hash);
+    return setWindowsEmbeddedAsarIntegrity(install.executable, hash, archive);
   }
   return null;
 }
@@ -97,14 +102,15 @@ export function setIntegrity(
 export function prepareIntegrityUpdate(
   install: CodexInstall,
   expectedCurrentHash: string,
-  opts: { allowMismatch?: boolean } = {},
+  opts: { allowMismatch?: boolean; archive?: IntegrityArchive } = {},
 ): IntegrityUpdatePlan | null {
   assertSha256(expectedCurrentHash);
-  const entry = getIntegrity(install);
+  const archive = opts.archive ?? "app.asar";
+  const entry = getIntegrity(install, archive);
   if (!entry) return null;
   if (entry.hash !== expectedCurrentHash && !opts.allowMismatch) {
     throw new Error(
-      `Host ASAR integrity hash does not match the current app.asar before patching: ` +
+      `Host ASAR integrity hash does not match the current ${archive} before patching: ` +
         `host=${entry.hash} asar=${expectedCurrentHash}`,
     );
   }
@@ -114,13 +120,13 @@ export function prepareIntegrityUpdate(
     entry,
     location,
     write(hash: string): IntegrityUpdateResult {
-      const current = getIntegrity(install);
+      const current = getIntegrity(install, archive);
       if (!current || current.hash !== entry.hash) {
         throw new Error(
           "Host ASAR integrity metadata changed while CodexDC was patching the app",
         );
       }
-      const result = setIntegrity(install, hash);
+      const result = setIntegrity(install, hash, archive);
       if (!result) {
         throw new Error("Host ASAR integrity metadata disappeared during patching");
       }
@@ -131,18 +137,20 @@ export function prepareIntegrityUpdate(
 
 export function getWindowsEmbeddedAsarIntegrity(
   executablePath: string,
+  archive: IntegrityArchive = "app.asar",
 ): IntegrityEntry | null {
-  const match = findWindowsIntegrityMatch(readFileSync(executablePath));
+  const match = findWindowsIntegrityMatch(readFileSync(executablePath), archive);
   return match ? { algorithm: match.algorithm, hash: match.hash } : null;
 }
 
 export function setWindowsEmbeddedAsarIntegrity(
   executablePath: string,
   hash: string,
+  archive: IntegrityArchive = "app.asar",
 ): IntegrityUpdateResult | null {
   assertSha256(hash);
   const before = readFileSync(executablePath);
-  const match = findWindowsIntegrityMatch(before);
+  const match = findWindowsIntegrityMatch(before, archive);
   if (!match) return null;
 
   const normalizedHash = hash.toLowerCase();
@@ -171,7 +179,7 @@ export function setWindowsEmbeddedAsarIntegrity(
     closeSync(fd);
   }
 
-  const verified = getWindowsEmbeddedAsarIntegrity(executablePath);
+  const verified = getWindowsEmbeddedAsarIntegrity(executablePath, archive);
   if (verified?.hash !== normalizedHash) {
     throw new Error(
       `Windows ASAR integrity metadata verification failed in ${executablePath}`,
@@ -186,16 +194,17 @@ export function setWindowsEmbeddedAsarIntegrity(
   };
 }
 
-function findWindowsIntegrityMatch(binary: Buffer): WindowsIntegrityMatch | null {
+function findWindowsIntegrityMatch(binary: Buffer, archive: IntegrityArchive): WindowsIntegrityMatch | null {
   const resourceRange = peSectionRange(binary, ".rsrc");
   if (!resourceRange) return null;
   const source = binary
     .subarray(resourceRange.start, resourceRange.end)
     .toString("latin1");
   const matches: WindowsIntegrityMatch[] = [];
+  const archiveFile = `resources/${archive}`;
   const markerPattern = new RegExp(
-    WINDOWS_FILE_MARKER_RE.source,
-    WINDOWS_FILE_MARKER_RE.flags,
+    String.raw`"file"\s*:\s*"resources(?:\\\\|\/)${archive.replace(".", "\\.")}"`,
+    "gi",
   );
   let marker: RegExpExecArray | null;
   while ((marker = markerPattern.exec(source)) !== null) {
@@ -213,7 +222,7 @@ function findWindowsIntegrityMatch(binary: Buffer): WindowsIntegrityMatch | null
     }
     if (
       typeof parsed.file !== "string" ||
-      parsed.file.replaceAll("\\", "/").toLowerCase() !== WINDOWS_ASAR_FILE ||
+      parsed.file.replaceAll("\\", "/").toLowerCase() !== archiveFile ||
       String(parsed.alg).toUpperCase() !== "SHA256" ||
       typeof parsed.value !== "string" ||
       !SHA256_RE.test(parsed.value)
@@ -238,7 +247,7 @@ function findWindowsIntegrityMatch(binary: Buffer): WindowsIntegrityMatch | null
 
   if (matches.length > 1) {
     throw new Error(
-      `Found multiple Windows ASAR integrity entries for ${WINDOWS_ASAR_FILE}`,
+      `Found multiple Windows ASAR integrity entries for ${archiveFile}`,
     );
   }
   return matches[0] ?? null;

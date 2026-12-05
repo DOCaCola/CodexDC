@@ -22,12 +22,17 @@ function attachment(e){
   let data=(0,reader.image)(file,null==thumb?void 0:query?.dataUpdatedAt),display=null==file?s:data.dataUrl??thumb;
   return menu.getGeneratedImageContextMenuItems({},{displaySrc:display,hostId:h,image:{kind:"generic",src:s,alt:a},imageAssetResolver:null});
 }
-const gallery={BW:function(e){let unavailable=[],{srcs:sources}=e;
+const stack={Z:function(e){let{sources:sources,renderThumbnail:render}=e;return sources.map((source,index)=>({key:\`\${index}:\${source}\`,thumbnail:render(index,null)}))}};
+const gallery={BW:function(e){let props,sources,viewed,memo=[];memo[0]!==e?({srcs:sources,viewedImages:viewed,...props}=e,memo[0]=e):sources=memo[2];
+  let unavailable=[];
   const indices=sources.flatMap((s,i)=>unavailable[i]===s?[]:[i]);
-  const setUnavailable=update=>{unavailable=update(unavailable)};
-  const c="thread",l=null,h="local",a=e.alt,count=indices.length;
-  return sources.map((s,i)=>(0,react.jsx)(attachment,{src:s,conversationId:c,imageLocation:l,hostId:h,alt:a,availableImageCount:count,
-    previewFrameClassName:"frame",onPreviewAvailabilityChange:ok=>setUnavailable(previous=>{if(ok===(previous[i]!==s))return previous;let next=[...previous];return next[i]=ok?void 0:s,next}),disableOpenAnimation:!0},\`\${i}:\${s}\`));
+  const update=(index,source,ok)=>{unavailable=(previous=>{if(ok===(previous[index]!==source))return previous;let next=[...previous];return next[index]=ok?void 0:source,next})(unavailable)};
+  const shared={...props,conversationId:"thread",hostId:"local",availableImageCount:indices.length};
+  const thumbnail=function(index,frame){let source=sources[index],component=(0,assets.isAsset)(source)?attachment:attachment;
+    return(0,react.jsx)(component,{...shared,frame:frame,src:source,gallery:{kind:"thumbnail"},onPreviewAvailabilityChange:ok=>update(index,source,ok)},\`\${index}:\${source}\`)};
+  const view=e.view;
+  if(null!=view)return(0,react.jsx)(attachment,{...shared,src:view.src,onPreviewAvailabilityChange:ok=>update(view.index,view.src,ok),gallery:{kind:"viewer"}});
+  return viewed?(0,react.jsx)(stack.Z,{...viewed,sources:sources,previewOpen:!1,renderThumbnail:thumbnail}):sources.map((s,i)=>thumbnail(i,null));
 }};`;
 
 const query = `
@@ -60,8 +65,9 @@ test("activity previews use each tool call's query and copy its rendered snapsho
   const cache = new Map<string, string>();
   const readVersions: string[] = [];
   let current = "data:image/png;base64,red";
-  const { groupImages, card, worktree } = runInNewContext(`${source}\n({groupImages,card,worktree})`, {
+  const { groupImages, card, gallery, worktree } = runInNewContext(`${source}\n({groupImages,card,gallery,worktree})`, {
     react: { jsx: (component: unknown, props: object, key: string) => ({ component, props, key }) },
+    assets: { isAsset: () => false },
     paths: { local: (src: string) => src.startsWith("/") ? src : null },
     workspace: { options: (params: object, version: unknown) => ({ params, version }) },
     readCurrent: () => current,
@@ -95,8 +101,32 @@ test("activity previews use each tool call's query and copy its rendered snapsho
   assert.deepEqual(readVersions, ["image-view:first", "image-view:second"]);
   assert.equal(red.key, "0:first");
   assert.equal(blue.key, "1:second");
+  const viewer = gallery.BW({ srcs: grouped.viewedImages, view: { index: 0, src: grouped.viewedImages[0] } });
+  assert.equal(viewer.props.src, path);
+  assert.equal(viewer.component(viewer.props).display, "data:image/png;base64,red");
+  const stacked = gallery.BW({ srcs: grouped.viewedImages, viewedImages: { imageCount: 2 } });
+  assert.equal(stacked.component(stacked.props).map((entry: { key: string }) => entry.key).join(), "0:first,1:second");
   assert.equal(worktree({ path }, "image-view:first").staleTime, Infinity);
   assert.equal(worktree({ path }, 42).gcTime, 0);
+  assert.equal(worktree({ path }).version, undefined);
+});
+
+test("activity previews patch the worktree query when it returns from an if statement", t => {
+  const { app, read } = fixture(t);
+  // Shape used by Codex 26.1201.
+  writeFileSync(join(app, "webview", "assets", "async", "query.js"), `
+function worktree(params,version){if(null!=version)return{...(0,workspace.options)(params,["sent-image-original",version]),gcTime:0};return(0,workspace.options)(params)}`);
+  assert.deepEqual(patchActivityImagePreviews(app), { status: "applied" });
+  const worktree = runInNewContext(`${read("query.js")}\nworktree`, {
+    workspace: { options: (params: object, version: unknown) => ({ params, version }) },
+  });
+  const path = "/workspace/frame.png";
+  const view = worktree({ path }, "image-view:first");
+  assert.equal(view.version, "image-view:first");
+  assert.equal(view.staleTime, Infinity);
+  const original = worktree({ path }, 42);
+  assert.equal(original.version.join(), "sent-image-original,42");
+  assert.equal(original.gcTime, 0);
   assert.equal(worktree({ path }).version, undefined);
 });
 

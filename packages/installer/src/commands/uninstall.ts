@@ -37,6 +37,7 @@ export async function uninstall(opts: Opts = {}): Promise<void> {
   const fullAppBackup = codex.platform === "darwin" ? join(paths.backup, "Codex.app") : null;
   const backupAsar = join(paths.backup, "app.asar");
   const backupAsarUnpacked = join(paths.backup, "app.asar.unpacked");
+  const backupWebviewAsar = join(paths.backup, "webview.asar");
   const backupPlist = codex.metaPath ? join(paths.backup, "Info.plist") : null;
   const restorePlan = chooseRestorePlan({
     state,
@@ -56,6 +57,7 @@ export async function uninstall(opts: Opts = {}): Promise<void> {
     restorePartialBackup(codex, {
       backupAsar,
       backupAsarUnpacked,
+      backupWebviewAsar,
       backupPlist,
       state,
     });
@@ -172,6 +174,7 @@ function restorePartialBackup(
   opts: {
     backupAsar: string;
     backupAsarUnpacked: string;
+    backupWebviewAsar: string;
     backupPlist: string | null;
     state: InstallerState | null;
   },
@@ -200,9 +203,13 @@ function restorePartialBackup(
   if (codex.metaPath && opts.backupPlist && existsSync(opts.backupPlist)) {
     cpSync(opts.backupPlist, codex.metaPath);
   }
+  const webviewAsarPath = join(codex.resourcesDir, "webview.asar");
+  const restoreWebview = existsSync(opts.backupWebviewAsar);
+  if (restoreWebview) cpSync(opts.backupWebviewAsar, webviewAsarPath);
   if (codex.platform === "win32") {
     const restoredHash = readHeaderHash(codex.asarPath).headerHash;
     setIntegrity(codex, restoredHash);
+    if (restoreWebview) setIntegrity(codex, readHeaderHash(webviewAsarPath).headerHash, "webview.asar");
   }
 
   if (codex.platform === "darwin") {
