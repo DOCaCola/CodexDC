@@ -9,8 +9,7 @@ import { fileURLToPath } from "node:url";
 import { locateCodex, type CodexInstall } from "../platform.js";
 import { ensureUserPaths } from "../paths.js";
 import { backupOnce, patchAsar, readFileInAsar, readHeaderHash } from "../asar.js";
-import { patchActivityImagePreviews } from "../activity-image-previews.js";
-import { prepareIntegrityUpdate, type IntegrityUpdatePlan } from "../integrity.js";
+import { prepareIntegrityUpdate } from "../integrity.js";
 import { clearQuarantine, prepareCodeSigning, signCodexApp } from "../codesign.js";
 import { readPlist } from "../plist.js";
 import { writeState } from "../state.js";
@@ -59,16 +58,6 @@ export async function install(opts: Opts = {}): Promise<void> {
   const integrityPlan = prepareIntegrityUpdate(codex, originalAsarHash, {
     allowMismatch: hasPatchMarker,
   });
-  // Like the host, serve the renderer from webview.asar when it exists and
-  // from app.asar's webview directory otherwise.
-  const webviewAsarPath = join(codex.resourcesDir, "webview.asar");
-  const hasWebviewAsar = existsSync(webviewAsarPath);
-  const webviewIntegrityPlan = hasWebviewAsar
-    ? prepareIntegrityUpdate(codex, readHeaderHash(webviewAsarPath).headerHash, {
-        allowMismatch: hasPatchMarker,
-        archive: "webview.asar",
-      })
-    : null;
   const codexVersion = readCodexVersion(codex.metaPath);
   step(`Codex: ${kleur.cyan(codex.appRoot)}${codexVersion ? ` (${kleur.cyan(codexVersion)}, ${codex.channel})` : ` (${codex.channel})`}`);
   preflightSystemTools(codex.platform, resign, codex.metaPath !== null);
@@ -121,7 +110,6 @@ export async function install(opts: Opts = {}): Promise<void> {
     if (existsSync(`${codex.asarPath}.unpacked`)) {
       backupOnce(`${codex.asarPath}.unpacked`, join(paths.backup, "app.asar.unpacked"));
     }
-    if (hasWebviewAsar) backupOnce(webviewAsarPath, join(paths.backup, "webview.asar"));
     if (codex.metaPath) backupOnce(codex.metaPath, join(paths.backup, "Info.plist"));
     step("Backup ready");
   }
@@ -131,11 +119,10 @@ export async function install(opts: Opts = {}): Promise<void> {
   step("Runtime staged");
 
   // 3. Patch app.asar entry point to require our loader.
-  const { originalMain: originalEntry, activityPreviews: appAsarActivityPreviews } = await injectLoader(
+  const originalEntry = await injectLoader(
     codex.asarPath,
     paths.root,
     codex.appUserModelId,
-    !hasWebviewAsar,
     step,
   );
   const { headerHash: patchedAsarHash } = readHeaderHash(codex.asarPath);
@@ -149,17 +136,6 @@ export async function install(opts: Opts = {}): Promise<void> {
       `Updated ${integrityUpdate.location === "windows-pe" ? "Windows embedded ASAR integrity" : "ElectronAsarIntegrity"} → ` +
         `${kleur.dim(patchedAsarHash.slice(0, 12))}…`,
     );
-  }
-
-  const activityPreviews = hasWebviewAsar
-    ? await patchWebviewArchive(webviewAsarPath, webviewIntegrityPlan)
-    : appAsarActivityPreviews!;
-  if (activityPreviews.status === "unsupported") {
-    step(`Skipped activity image preview patch (${activityPreviews.reason})`);
-  } else {
-    step.detail(activityPreviews.status === "applied"
-      ? "Patched activity image previews"
-      : "Detected existing activity image preview patch");
   }
 
   step("App patched");
@@ -274,18 +250,15 @@ export function hasCodexPlusPlusAsarMarker(asarPath: string): boolean {
 
 /**
  * Replace app.asar's package.json `main` with our loader, copying the
- * loader.cjs into the asar so it can resolve. Returns the original entry path
- * and, when the renderer lives inside app.asar, the activity preview result.
+ * loader.cjs into the asar so it can resolve. Returns the original entry path.
  */
 async function injectLoader(
   asarPath: string,
   userRoot: string,
   appUserModelId: string | null | undefined,
-  patchRenderer: boolean,
   step: Stepper,
-): Promise<{ originalMain: string; activityPreviews: ReturnType<typeof patchActivityImagePreviews> | null }> {
+): Promise<string> {
   let originalMain = "";
-  let activityPreviews: ReturnType<typeof patchActivityImagePreviews> | null = null;
   await patchAsar(asarPath, (dir) => {
     const pkgPath = join(dir, "package.json");
     if (!existsSync(pkgPath)) {
@@ -333,22 +306,8 @@ async function injectLoader(
 
     patchCodexWindowServices(dir, originalMain, step.detail);
     patchWindowsShellHarness(dir, step.detail);
-    if (patchRenderer) activityPreviews = patchActivityImagePreviews(dir);
   });
-  return { originalMain, activityPreviews };
-}
-
-/** Patches the renderer inside webview.asar and records the archive's new integrity hash. */
-async function patchWebviewArchive(
-  webviewAsarPath: string,
-  integrityPlan: IntegrityUpdatePlan | null,
-): Promise<ReturnType<typeof patchActivityImagePreviews>> {
-  let result: ReturnType<typeof patchActivityImagePreviews> | undefined;
-  const { headerHash } = await patchAsar(webviewAsarPath, (dir) => {
-    result = patchActivityImagePreviews(dir);
-  });
-  integrityPlan?.write(headerHash);
-  return result!;
+  return originalMain;
 }
 
 interface CodexWindowServicesCandidateDiagnostic {
@@ -684,8 +643,6 @@ export function preflightWritableTargets(
 ): void {
   preflightWritableDirectory(codex.resourcesDir, codex.platform);
   preflightWritableFile(codex.asarPath, codex.platform);
-  const webviewAsarPath = join(codex.resourcesDir, "webview.asar");
-  if (existsSync(webviewAsarPath)) preflightWritableFile(webviewAsarPath, codex.platform);
   if (codex.metaPath) preflightWritableFile(codex.metaPath, codex.platform);
   if (opts.integrityUpdate && codex.platform === "win32") {
     preflightWritableFile(codex.executable, codex.platform);

@@ -7,7 +7,7 @@
  * We are in CJS land here (matches the host's main process and Codex's own
  * code). The renderer-side runtime is bundled separately into preload.js.
  */
-import { app, BrowserView, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, screen, session, shell, webContents } from "electron";
+import { app, BrowserView, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, protocol, screen, session, shell, webContents } from "electron";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, randomInt, randomUUID } from "node:crypto";
@@ -73,6 +73,7 @@ import {
   type FileManagerRevealHandler,
 } from "./windows-file-reveal";
 import { nativeMenuScreenPoint, WindowsShellContextMenu } from "./windows-shell-context-menu";
+import { installActivityImagePreviews } from "./activity-image-previews";
 
 const userRoot = process.env.CODEXDC_USER_ROOT;
 const runtimeDir = process.env.CODEXDC_RUNTIME;
@@ -485,6 +486,8 @@ const nativeBridge = new NativeBridge(log, {
   nativeHostPath: join(runtimeDir, "native", "codexpp_native_host.node"),
 });
 const owlViews = new Map<string, ManagedOwlView>();
+
+installActivityImagePreviews(protocol, (message) => log("warn", message));
 
 if (process.platform === "win32") installWindowsFileReveal();
 

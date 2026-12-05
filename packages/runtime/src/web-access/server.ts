@@ -5,9 +5,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 import { extname, isAbsolute, join, relative } from "node:path";
-import { pipeline } from "node:stream";
+import { pipeline, Readable } from "node:stream";
 import { createGzip } from "node:zlib";
 import { MessageChannelMain, type MessagePortMain } from "electron";
+import { patchRendererScript } from "../activity-image-previews";
 import { LoginThrottle, SessionStore, sessionCookie, sessionToken, verifyPassword, type PasswordHash } from "./auth";
 import { HostWindow, type HostWindowManager } from "./host-window";
 import { BOOT_ELEMENT_ID, WEB_ACCESS_PATHS, type BrowserBoot, type BrowserMessage, type ServerMessage } from "./protocol";
@@ -189,14 +190,18 @@ export class WebAccessServer {
     response.end(html.replace("<head>", `<head>${tags}`));
   }
 
-  private serveWebview(pathname: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
+  private async serveWebview(pathname: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
     const root = this.options.webviewRoot;
     const file = join(root, decodeURIComponent(pathname));
     const inside = relative(root, file);
-    if (inside.startsWith("..") || isAbsolute(inside)) return Promise.resolve(sendText(response, 404, "Not found."));
+    if (inside.startsWith("..") || isAbsolute(inside)) return sendText(response, 404, "Not found.");
     // Hashed asset names change with every desktop build.
     const cacheControl = pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache";
-    return serveFile(file, request, response, cacheControl);
+    if (extname(file) !== ".js") return serveFile(file, request, response, cacheControl);
+    // Scripts get the renderer patches that desktop windows load through app://.
+    const source = await readFile(file, "utf8").catch(() => null);
+    if (source === null) return sendText(response, 404, "Not found.");
+    sendScript(request, response, patchRendererScript(pathname, source, (message) => this.options.log("warn", message)), cacheControl);
   }
 
   private upgrade(request: IncomingMessage, socket: Socket, head: Buffer): void {
@@ -406,6 +411,22 @@ async function serveFile(file: string, request: IncomingMessage, response: Serve
   const done = () => {};
   if (compress) pipeline(createReadStream(file), createGzip(), response, done);
   else pipeline(createReadStream(file), response, done);
+}
+
+function sendScript(request: IncomingMessage, response: ServerResponse, source: string, cacheControl: string): void {
+  const headers: Record<string, string> = {
+    "Content-Type": CONTENT_TYPES[".js"]!,
+    "Cache-Control": cacheControl,
+    "X-Content-Type-Options": "nosniff",
+  };
+  if (!/\bgzip\b/.test(request.headers["accept-encoding"] ?? "")) {
+    response.writeHead(200, { ...headers, "Content-Length": String(Buffer.byteLength(source)) });
+    response.end(source);
+    return;
+  }
+  response.writeHead(200, { ...headers, "Content-Encoding": "gzip", Vary: "Accept-Encoding" });
+  // An error here means the browser went away mid-transfer; pipeline already cleaned up.
+  pipeline(Readable.from([source]), createGzip(), response, () => {});
 }
 
 function sendText(response: ServerResponse, status: number, body: string): void {
