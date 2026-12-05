@@ -49,8 +49,10 @@ const SHELL_GUARD_RE =
   /(let\s+([$\w]+)\s*=\s*[^;]*([`'"])SHELL\3[^;]*;\s*)if\((?:\2\s*!=\s*null|null\s*!=\s*\2)\s*&&([\s\S]*?)\)return \2;?/g;
 const PERMISSIVE_SHELL_GUARD_RE =
   /let\s+([$\w]+)\s*=\s*[^;]*([`'"])SHELL\2[^;]*;\s*if\((?:\1\s*!=\s*null|null\s*!=\s*\1)\s*&&\1\.length>0\)return \1;/g;
+// Codex applies the loaded shell environment either as `if(<loaded>)return Object.assign(...)`
+// or as `<loaded>&&(Object.assign(...)`. Group 1 keeps everything before the userEnv argument.
 const SHELL_ENV_HYDRATION_RE =
-  /if\((?:([$\w]+)\.status===([`'"])loaded\2|([`'"])loaded\3===([$\w]+)\.status)\)return Object\.assign\(process\.env,(?:\1|\4)\.userEnv\),/g;
+  /((?:if\()?(?:([$\w]+)\.status===([`'"])loaded\3|([`'"])loaded\4===([$\w]+)\.status)(?:\)return |&&\()Object\.assign\(process\.env,)(?:\2|\5)\.userEnv\)/g;
 const LEGACY_SHELL_ENV_HYDRATION_RE =
   /if\(([$\w]+)\.status===([`'"])loaded\2\)return Object\.assign\(process\.env,\(\(__codexppNativeEnv,__codexppShellEnv\)=>\{[\s\S]*?\}\)\(process\.env,\1\.userEnv\)\),\/\*__codexpp_windows_shell_path__\*\//g;
 
@@ -119,6 +121,7 @@ export function patchWindowsShellHarnessSource(
       SHELL_ENV_HYDRATION_RE,
       (
         _match,
+        prefix: string,
         leftVar: string | undefined,
         rightQuote: string | undefined,
         leftQuote: string | undefined,
@@ -132,7 +135,7 @@ export function patchWindowsShellHarnessSource(
           .map((key) => `${resultQuote}${key}${resultQuote}`)
           .join(",");
         return [
-          `if(${resultVar}.status===${resultQuote}loaded${resultQuote})return Object.assign(process.env,`,
+          prefix,
           `((__codexppNativeEnv,__codexppShellEnv)=>{`,
           `let __codexppShellPathKey=Object.keys(__codexppShellEnv).find(e=>e.toLowerCase()===${resultQuote}path${resultQuote}),`,
           `__codexppShellPath=__codexppShellPathKey==null?void 0:__codexppShellEnv[__codexppShellPathKey];`,
@@ -142,7 +145,7 @@ export function patchWindowsShellHarnessSource(
           `if(typeof __codexppNativePath!==${resultQuote}string${resultQuote}||__codexppNativePath.length===0)return __codexppShellEnv;`,
           `let __codexppNativeOnlyKeys=new Set([${nativeOnlyKeys}]);`,
           `return Object.fromEntries(Object.entries(__codexppShellEnv).filter(([e])=>!__codexppNativeOnlyKeys.has(e.toLowerCase())))`,
-          `})(process.env,${resultVar}.userEnv)),${markerComment(envMarker)}`,
+          `})(process.env,${resultVar}.userEnv))${markerComment(envMarker)}`,
         ].join("");
       },
     );

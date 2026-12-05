@@ -134,12 +134,36 @@ test("windows shell harness preserves native environment with literal-first load
   assert.equal(patchWindowsShellHarnessSource(patched.source)?.changed, false);
 });
 
+test("windows shell harness preserves native environment when hydration is a logical expression", () => {
+  // Shape used by Codex 26.1201: the loaded check guards a comma expression instead of an if/return.
+  const source = 'function hydrate(c,d){"loaded"===c.status&&(Object.assign(process.env,c.userEnv),null!=d&&(process.env.CODEX_HOME=d));return c}';
+  assert.equal(describeWindowsShellHarnessSource(source).envHydrationMatches, 1);
+  const patched = patchWindowsShellHarnessSource(source);
+  assert.ok(patched);
+  assert.equal(patched.envStatus, "patched");
+  const processMock = {
+    platform: "win32",
+    env: { Path: "C:\\Windows;C:\\msys64\\usr\\bin", HOME: "C:\\Users\\Example" } as Record<string, string>,
+  };
+  const hydrate = new Function("process", `${patched.source};return hydrate`)(processMock);
+  const result = { status: "loaded", userEnv: { PATH: "/usr/bin", HOME: "/c/Users/Example", SHELL: "/usr/bin/bash" } };
+  assert.equal(hydrate(result, "C:\\Users\\Example\\.codex"), result);
+  assert.deepEqual(processMock.env, {
+    Path: "C:\\Windows;C:\\msys64\\usr\\bin",
+    HOME: "C:\\Users\\Example",
+    SHELL: "/usr/bin/bash",
+    CODEX_HOME: "C:\\Users\\Example\\.codex",
+  });
+  assert.equal(patchWindowsShellHarnessSource(patched.source)?.changed, false);
+});
+
 test("windows shell harness does not patch guards or hydrations for different variables", () => {
   for (const source of [
     'function select(e){let t=read(e,"SHELL");if(null!=other&&/powershell/i.test(t))return t}',
     'function select(e){let t=read(e,"SHELL");if(null!=t&&/unrelated/i.test(t))return t}',
     'function hydrate(s){if("loaded"===s.status)return Object.assign(process.env,other.userEnv),s}',
     'function hydrate(s){if(s.status==="loaded")return Object.assign(process.env,other.userEnv),s}',
+    'function hydrate(s){"loaded"===s.status&&(Object.assign(process.env,other.userEnv),s)}',
   ]) {
     assert.equal(patchWindowsShellHarnessSource(source), null);
   }
