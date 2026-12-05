@@ -2,7 +2,7 @@ import kleur from "kleur";
 import { prepareBackend } from "../backend.js";
 import { stageWindowsTaskbarIcons, windowsTaskbarIconPath } from "../windows-taskbar-icons.js";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, readFileSync, writeFileSync, mkdirSync, openSync, closeSync, unlinkSync, readdirSync, copyFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, writeFileSync, mkdirSync, openSync, closeSync, unlinkSync, readdirSync, copyFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -596,24 +596,30 @@ function formatWindowsShellHarnessFailure(
 }
 
 export function stageAssets(runtimeDir: string): void {
-  mkdirSync(runtimeDir, { recursive: true });
   const src = join(assetsDir, "runtime");
-  if (existsSync(src)) {
-    cpSync(src, runtimeDir, { recursive: true });
-    chownForTargetUser(runtimeDir, { recursive: true });
-    return;
-  }
   // Dev fallback: copy from the in-tree built runtime.
   const devSrc = resolve(here, "..", "..", "..", "..", "runtime", "dist");
-  if (existsSync(devSrc)) {
-    cpSync(devSrc, runtimeDir, { recursive: true });
-    chownForTargetUser(runtimeDir, { recursive: true });
-    return;
+  const source = [src, devSrc].find((dir) => existsSync(dir));
+  if (!source) {
+    throw new Error(
+      `Runtime assets not found. Expected at ${src} (built package) or ${devSrc} (dev).\n` +
+        `Run \`npm run build\` from the workspace root.`,
+    );
   }
-  throw new Error(
-    `Runtime assets not found. Expected at ${src} (built package) or ${devSrc} (dev).\n` +
-      `Run \`npm run build\` from the workspace root.`,
-  );
+  mkdirSync(runtimeDir, { recursive: true });
+  cpSync(source, runtimeDir, { recursive: true });
+  removeUnshippedFiles(source, runtimeDir);
+  chownForTargetUser(runtimeDir, { recursive: true });
+}
+
+/** Deletes files and folders that earlier runtimes staged and this build no longer ships. */
+function removeUnshippedFiles(source: string, runtimeDir: string): void {
+  for (const entry of readdirSync(runtimeDir, { withFileTypes: true })) {
+    const shipped = join(source, entry.name);
+    const staged = join(runtimeDir, entry.name);
+    if (!existsSync(shipped)) rmSync(staged, { recursive: true, force: true });
+    else if (entry.isDirectory()) removeUnshippedFiles(shipped, staged);
+  }
 }
 
 interface Stepper {
