@@ -8,6 +8,7 @@
 import { ipcRenderer } from "electron";
 import { renderBackendSettings } from "./backend-settings";
 import { renderWebAccessSettings } from "./web-access-settings";
+import { findSettingsContentPanel } from "./settings-content";
 import { placeSettingsGroupsAfterPersonal } from "./settings-sidebar-order";
 import {
   metadataBadgeClass,
@@ -2828,14 +2829,7 @@ function resetCodexPpInjectedSettingsGroupState(group: HTMLElement): void {
 
 function findContentArea(): HTMLElement | null {
   const sidebar = findSidebarItemsGroup();
-  if (!sidebar) return null;
-  const frame = sidebar.closest("[data-app-shell-frame]");
-  // Codex marks its main content viewport with this layout attribute and
-  // locates it the same way. Generated CSS-module class names are not stable.
-  const viewport = frame?.querySelector<HTMLElement>(
-    'main[data-app-shell-main-surface="default"] [data-app-shell-main-content-layout]',
-  );
-  return viewport && codexPpVisibleBox(viewport) ? viewport : null;
+  return sidebar ? findSettingsContentPanel(sidebar, panel => codexPpVisibleBox(panel) !== null) : null;
 }
 
 function maybeDumpDom(): void {
