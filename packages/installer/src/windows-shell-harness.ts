@@ -49,10 +49,18 @@ const SHELL_GUARD_RE =
   /(let\s+([$\w]+)\s*=\s*[^;]*([`'"])SHELL\3[^;]*;\s*)if\((?:\2\s*!=\s*null|null\s*!=\s*\2)\s*&&([\s\S]*?)\)return \2;?/g;
 const PERMISSIVE_SHELL_GUARD_RE =
   /let\s+([$\w]+)\s*=\s*[^;]*([`'"])SHELL\2[^;]*;\s*if\((?:\1\s*!=\s*null|null\s*!=\s*\1)\s*&&\1\.length>0\)return \1;/g;
-// Codex applies the loaded shell environment either as `if(<loaded>)return Object.assign(...)`
-// or as `<loaded>&&(Object.assign(...)`. Group 1 keeps everything before the userEnv argument.
-const SHELL_ENV_HYDRATION_RE =
-  /((?:if\()?(?:([$\w]+)\.status===([`'"])loaded\3|([`'"])loaded\4===([$\w]+)\.status)(?:\)return |&&\()Object\.assign\(process\.env,)(?:\2|\5)\.userEnv\)/g;
+// In 26.1209 the writer iterates the shell entries so it can exclude protected
+// keys. Match the flow from entries to process.env and leave the writer intact.
+const inlineEnvWriter =
+  /function\((?<env>[$\w]+)\)\{for\(let\[(?<key>[$\w]+),(?<value>[$\w]+)\]of Object\.entries\(\k<env>\)\)[^;{}]*?process\.env\[\k<key>\]=\k<value>(?![$\w])[^{}]*\}\(/;
+const loadedResult =
+  /(?:if\()?(?:(?<left>[$\w]+)\.status===(?<rq>[`'"])loaded\k<rq>|(?<lq>[`'"])loaded\k<lq>===(?<right>[$\w]+)\.status)(?:\)return |&&\()/;
+// Capture the original call up to its argument. Both writers take the userEnv
+// belonging to the result whose status was checked.
+const SHELL_ENV_HYDRATION_RE = new RegExp(
+  `(${loadedResult.source}(?:Object\\.assign\\(process\\.env,|${inlineEnvWriter.source}))(?:\\k<left>|\\k<right>)\\.userEnv\\)`,
+  "g",
+);
 const LEGACY_SHELL_ENV_HYDRATION_RE =
   /if\(([$\w]+)\.status===([`'"])loaded\2\)return Object\.assign\(process\.env,\(\(__codexppNativeEnv,__codexppShellEnv\)=>\{[\s\S]*?\}\)\(process\.env,\1\.userEnv\)\),\/\*__codexpp_windows_shell_path__\*\//g;
 

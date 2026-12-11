@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import asar from "@electron/asar";
 import {
   mkdtempSync,
   mkdirSync,
@@ -9,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { patchWindowsShellHarness } from "../src/commands/install";
+import { injectLoader, patchWindowsShellHarness } from "../src/commands/install";
 import {
   WINDOWS_SHELL_HARNESS_KEY,
   WINDOWS_SHELL_ENV_KEY,
@@ -26,6 +27,27 @@ function regexRestrictiveGuard(fnName: string): string {
 function shellEnvironmentHydration(): string {
   return "function hydrate(s){if(s.status===`loaded`)return Object.assign(process.env,s.userEnv),s;return s}";
 }
+
+test("loader injection requires Windows shell helpers only for Windows targets", async () => {
+  const root = mkdtempSync(join(tmpdir(), "codexdc-inject-loader-"));
+  try {
+    const src = join(root, "src");
+    const asarPath = join(root, "app.asar");
+    mkdirSync(src);
+    writeFileSync(join(src, "package.json"), JSON.stringify({ main: "main.js" }));
+    writeFileSync(join(src, "main.js"),
+      "let M=FM({buildFlavor:a,allowDevtools:p,globalState:j.globalState,getGlobalStateForHost:j.getGlobalStateForHost,desktopRoot:j.desktopRoot,preloadPath:j.preloadPath,repoRoot:j.repoRoot,disposables:k});");
+    await asar.createPackage(src, asarPath);
+    const quiet = () => {};
+    await assert.rejects(injectLoader({ asarPath, platform: "win32" }, root, quiet), /Windows shell harness patch point not found/);
+    assert.equal(await injectLoader({ asarPath, platform: "darwin" }, root, quiet), "main.js");
+    asar.uncache(asarPath);
+    assert.equal(JSON.parse(asar.extractFile(asarPath, "package.json").toString()).main, "codexdc-loader.cjs");
+    assert.match(asar.extractFile(asarPath, "main.js").toString(), /globalThis\.__codexpp_window_services__=M/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("patchWindowsShellHarness patches every matching candidate file", () => {
   const root = mkdtempSync(join(tmpdir(), "codexpp-shell-harness-"));

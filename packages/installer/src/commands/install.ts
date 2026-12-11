@@ -119,12 +119,7 @@ export async function install(opts: Opts = {}): Promise<void> {
   step("Runtime staged");
 
   // 3. Patch app.asar entry point to require our loader.
-  const originalEntry = await injectLoader(
-    codex.asarPath,
-    paths.root,
-    codex.appUserModelId,
-    step,
-  );
+  const originalEntry = await injectLoader(codex, paths.root, step.detail);
   const { headerHash: patchedAsarHash } = readHeaderHash(codex.asarPath);
   step.detail(`Patched app.asar (entry was ${kleur.dim(originalEntry)})`);
 
@@ -252,11 +247,10 @@ export function hasCodexPlusPlusAsarMarker(asarPath: string): boolean {
  * Replace app.asar's package.json `main` with our loader, copying the
  * loader.cjs into the asar so it can resolve. Returns the original entry path.
  */
-async function injectLoader(
-  asarPath: string,
+export async function injectLoader(
+  { asarPath, appUserModelId, platform }: Pick<CodexInstall, "asarPath" | "appUserModelId" | "platform">,
   userRoot: string,
-  appUserModelId: string | null | undefined,
-  step: Stepper,
+  detail: (message: string) => void,
 ): Promise<string> {
   let originalMain = "";
   await patchAsar(asarPath, (dir) => {
@@ -304,8 +298,8 @@ async function injectLoader(
       cpSync(loaderSrc, join(dir, "codexdc-loader.cjs"));
     }
 
-    patchCodexWindowServices(dir, originalMain, step.detail);
-    patchWindowsShellHarness(dir, step.detail);
+    patchCodexWindowServices(dir, originalMain, detail);
+    if (platform === "win32") patchWindowsShellHarness(dir, detail);
   });
   return originalMain;
 }

@@ -157,6 +157,42 @@ test("windows shell harness preserves native environment when hydration is a log
   assert.equal(patchWindowsShellHarnessSource(patched.source)?.changed, false);
 });
 
+test("26.1209 entry-wise hydration preserves the native environment and the upstream token exclusion", () => {
+  const source = [
+    'function hydrate(c,d,notify){"loaded"===c.status&&(function(e){',
+    'for(let[t,a]of Object.entries(e))"CODEX_ACCESS_TOKEN"!==("win32"===process.platform?t.toUpperCase():t)&&(process.env[t]=a);',
+    'null!=d&&(process.env.CODEX_HOME=d)}(c.userEnv),notify())}',
+  ].join("");
+  assert.equal(describeWindowsShellHarnessSource(source).envHydrationMatches, 1);
+  const patched = patchWindowsShellHarnessSource(source);
+  assert.ok(patched);
+  assert.equal(patched.envStatus, "patched");
+  assert.equal(patchWindowsShellHarnessSource(patched.source)?.changed, false);
+
+  const processMock = { platform: "win32", env: { Path: "C:\\Windows", CODEX_ACCESS_TOKEN: "native" } };
+  const hydrate = new Function("process", `${patched.source};return hydrate`)(processMock);
+  const userEnv = { PATH: "/usr/bin", TMP: "/tmp", codex_access_token: "shell", KEEP: "yes" };
+  let notifications = 0;
+  const notify = () => notifications++;
+  hydrate({ status: "failed", userEnv }, "override", notify);
+  assert.deepEqual(processMock.env, { Path: "C:\\Windows", CODEX_ACCESS_TOKEN: "native" });
+  assert.equal(notifications, 0);
+  hydrate({ status: "loaded", userEnv }, "override", notify);
+  assert.deepEqual(processMock.env, {
+    Path: "C:\\Windows", CODEX_ACCESS_TOKEN: "native", KEEP: "yes", CODEX_HOME: "override",
+  });
+  assert.equal(notifications, 1);
+
+  for (const unrelated of [
+    source.replace("(c.userEnv)", "(other.userEnv)"),
+    source.replace("Object.entries(e)", "Object.entries(other)"),
+    source.replace("process.env[t]=a", "process.env[t]=another"),
+  ]) {
+    assert.equal(describeWindowsShellHarnessSource(unrelated).envHydrationMatches, 0);
+    assert.equal(patchWindowsShellHarnessSource(unrelated), null);
+  }
+});
+
 test("windows shell harness does not patch guards or hydrations for different variables", () => {
   for (const source of [
     'function select(e){let t=read(e,"SHELL");if(null!=other&&/powershell/i.test(t))return t}',
