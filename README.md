@@ -130,10 +130,21 @@ Git update failures also warn and allow startup to continue. Development Git che
 are not subject to the release updater's hourly limit.
 There are no scheduled tasks, LaunchAgents or background maintenance services.
 
-Windows refreshes its managed copy from the installed Microsoft Store app.
-Store updates keep waiting while download or installation progress advances.
-They time out after 15 minutes without progress, reporting the last Store status
-in `log/windows-store-update.log`.
+On Windows, the launcher compares OpenAI's release marker with the installed
+Microsoft Store package. If a newer build is advertised, it offers to install
+the exact signed MSIX from Microsoft's delivery service before opening CodexDC.
+The launcher verifies the package against Microsoft's SHA-256. A standard
+launch requests administrator approval through UAC for installation under the
+same Windows account. Declining or cancelling opens the installed version.
+If Windows reports that Codex is in use, the installer asks before retrying
+with permission to close the official package's processes and temporarily
+stop its sandbox service.
+After Windows registers the newer package, launch maintenance refreshes the
+managed copy. Startup update results are recorded in `log/launch.log`.
+
+The Windows runtime leaves Codex's built-in updater in place. The managed copy
+can also pick up updates installed separately through Microsoft Store.
+
 On macOS, CodexDC checks the publisher's update feed and shows updates through
 its integrated desktop notification. The update action downloads the full app
 archive while CodexDC stays open, verifies its Ed25519 signature and publisher

@@ -14,12 +14,16 @@ import { CODEXDC_VERSION } from "./version.js";
 import { updateBackendBeforeLaunch } from "./backend-update.js";
 import { findSourceRoot } from "./source-root.js";
 import { pruneWindowsStoreMirrors } from "./windows-store-mirror-retention.js";
+import { offerWindowsDesktopUpdate } from "./windows-startup-update.js";
 
 const maintenance = {
   readInstall: () => readState(ensureUserPaths().stateFile),
   isRunning: isCodexRunning,
   update: () => updatePackage({ onLaunch: true }),
-  repair: (force: boolean) => repair({ force }),
+  updateDesktop: (state: InstallerState) => process.platform === "win32"
+    ? offerWindowsDesktopUpdate(state)
+    : Promise.resolve(undefined),
+  repair: (force: boolean, app?: string) => repair({ force, app }),
   removeUnusedCopies,
   updateBackend: updateBackendBeforeLaunch,
   needsRepair: (state: InstallerState) => managedStartupNeedsRepair(state),
@@ -51,7 +55,8 @@ export async function maintainBeforeLaunch(
       services.report(error);
     }
   }
-  await services.repair(services.needsRepair(state));
+  const updatedDesktop = await services.updateDesktop(state);
+  await services.repair(services.needsRepair(state), updatedDesktop);
   services.removeUnusedCopies();
   await services.updateBackend();
 }

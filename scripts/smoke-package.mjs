@@ -28,6 +28,7 @@ try {
     stageAssets(process.argv[2]);
     assert.equal(existsSync(join(process.argv[2], "desktop-bootstrap.js")), true);
     if (process.platform === "win32") {
+      assert.equal(existsSync(join(process.argv[2], "platform", "windows", "index.js")), false);
       const restart = require(join(process.argv[2], "native", "codexdc_windows_restart.node"));
       restart.unregisterRestart();
       assert.equal(restart.getRestartRegistration(), null);
@@ -166,7 +167,13 @@ try {
     ...options, env: { ...options.env, CODEXDC_ACTIVATING: "1" },
   }));
   assert.deepEqual(candidate, { provider: "fork" });
-  console.log("Extracted package passed: bundled runtime, current updater bridge, repeated launch forwarding, and candidate activation bypass.");
+  if (process.platform === "win32") {
+    const installer = join(stage, "packages", "installer");
+    const { readFileSync } = await import("node:fs");
+    assert.match(readFileSync(join(installer, "assets", "windows-install-msix.ps1"), "utf8"), /Add-AppxPackage -Path/);
+    assert.match(readFileSync(join(installer, "dist", "launch-maintenance.js"), "utf8"), /offerWindowsDesktopUpdate/);
+  }
+  console.log("Extracted package passed: bundled runtime, updater assets, repeated launch forwarding, and candidate activation bypass.");
 } finally {
   rmSync(stage, { recursive: true, force: true });
   rmSync(profile, { recursive: true, force: true });

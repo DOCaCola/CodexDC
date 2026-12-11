@@ -390,7 +390,6 @@ process.on("unhandledRejection", (e) => {
   log("error", "unhandledRejection", { value: String(e) });
 });
 
-if (process.platform === "win32") require(join(runtimeDir!, "platform/windows/index.js")).start({ log: makeLogger("windows-update") });
 if (process.platform === "darwin") require(join(runtimeDir!, "platform/macos/index.js")).start({ log: makeLogger("macos-update") });
 
 interface LoadedMainTweak {
