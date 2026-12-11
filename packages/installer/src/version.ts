@@ -1,4 +1,4 @@
-export const CODEXDC_VERSION = "1.0.11";
+export const CODEXDC_VERSION = "1.0.12";
 
 const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/;
 
