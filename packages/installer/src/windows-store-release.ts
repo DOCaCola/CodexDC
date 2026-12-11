@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DOMParser, type Document, type Element } from "@xmldom/xmldom";
 
 const releaseMarker = "https://persistent.oaistatic.com/codex-app-prod/windows-store-update.json";
+const offlineFeed = new URL("https://persistent.oaistatic.com/codex-app-prod/windows-release.json");
 const service = "https://fe3.delivery.mp.microsoft.com/ClientWebService/client.asmx";
 const updateNamespace = "http://www.microsoft.com/SoftwareDistribution/Server/ClientWebService";
 const category = "fdf7dba1-a7bc-4592-ad8e-04aa3b974675";
@@ -21,25 +22,33 @@ export const codexStoreFamily = "OpenAI.Codex_2p2nqsd0c76g0";
 export type WindowsStoreArch = "x64" | "arm64";
 const versionPattern = /^\d+(?:\.\d+){3}$/;
 
-export interface WindowsStoreRelease {
+export interface WindowsMsixSource {
+  label: string;
   url: URL;
+  ipFlag?: "--ipv4" | "--ipv6";
+}
+
+export interface WindowsStoreRelease {
+  sources: WindowsMsixSource[];
   size: number;
   sha256: string;
 }
 
 // Windows curl uses the OS certificate store, including enterprise roots.
-export function windowsUpdateRequest(args: string[], input?: string): Promise<string> {
+export function windowsUpdateRequest(args: string[], options: { input?: string; allowTimeout?: boolean } = {}): Promise<string> {
   const curl = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "curl.exe");
   return new Promise((resolve, reject) => {
-    const child = execFile(curl, ["--disable", "--silent", "--fail", ...args], {
+    const child = execFile(curl, ["--disable", "--silent", "--fail", "--globoff", ...args], {
       windowsHide: true, encoding: "utf8", maxBuffer: 8 * 1024 * 1024,
     }, (error, stdout) => {
       // The command-line error can contain a signed delivery URL.
-      if (error) reject(new Error(`Windows update request failed (curl ${error.code ?? "error"}).`));
+      if (error && !(options.allowTimeout && error.code === 28)) {
+        reject(new Error(`Windows update request failed (curl ${error.code ?? "error"}).`));
+      }
       else resolve(stdout);
     });
     child.stdin!.on("error", () => { /* An early curl exit is reported by execFile. */ });
-    child.stdin!.end(input);
+    child.stdin!.end(options.input);
   });
 }
 
@@ -77,7 +86,7 @@ async function soap(method: string, body: string, secured = false): Promise<Docu
     </w:WindowsUpdateTicketsToken></o:Security></s:Header>
     <s:Body><${method} xmlns="${updateNamespace}">${body}</${method}></s:Body></s:Envelope>`;
   const response = await windowsUpdateRequest(["--proto", "=https", "--max-time", "15", "--max-filesize", "8388608",
-    "--header", "Content-Type: application/soap+xml; charset=utf-8", "--data-binary", "@-", endpoint], envelope);
+    "--header", "Content-Type: application/soap+xml; charset=utf-8", "--data-binary", "@-", endpoint], { input: envelope });
   const doc = parser.parseFromString(response, "application/xml");
   if (elements(doc, "Fault").length) throw new Error(`Windows Update ${method} returned a fault.`);
   return doc;
@@ -88,7 +97,7 @@ function cookie(node: Element): string {
     `<EncryptedData>${escapeXml(value(node, "EncryptedData"))}</EncryptedData></cookie>`;
 }
 
-async function resolveOffer(version: string, arch: WindowsStoreArch): Promise<WindowsStoreRelease | null> {
+async function resolveOffer(version: string, arch: WindowsStoreArch, log: (message: string) => void): Promise<WindowsStoreRelease | null> {
   const initial = await soap("GetCookie", "<oldCookie/><lastChange>2015-10-21T17:01:07Z</lastChange>" +
     `<currentTime>${new Date().toISOString()}</currentTime><protocolVersion>1.40</protocolVersion>`);
   const initialCookie = elements(initial, "GetCookieResult")[0];
@@ -121,27 +130,56 @@ async function resolveOffer(version: string, arch: WindowsStoreArch): Promise<Wi
     if (!digest || !Number.isSafeInteger(size) || size <= 0 || sha256.length !== 32) {
       throw new Error("Windows Update did not publish the package size and SHA-256.");
     }
+    const release: WindowsStoreRelease = { sources: [], size, sha256: sha256.toString("hex") };
     const response = await soap("GetExtendedUpdateInfo2", cookie(elements(sync, "NewCookie")[0] ?? initialCookie) +
       `<updateIDs><UpdateIdentity><UpdateID>${escapeXml(identity.getAttribute("UpdateID") ?? "")}</UpdateID>` +
       `<RevisionNumber>${escapeXml(identity.getAttribute("RevisionNumber") ?? "")}</RevisionNumber></UpdateIdentity></updateIDs>` +
-      "<infoTypes><XmlUpdateFragmentType>FileUrl</XmlUpdateFragmentType></infoTypes>", true);
+      "<infoTypes><XmlUpdateFragmentType>FileUrl</XmlUpdateFragmentType></infoTypes>", true).catch(error => {
+      log(`Microsoft Store download URL unavailable: ${String(error)}`);
+      return null;
+    });
+    if (!response) return release;
     const location = elements(response, "FileLocation").find(row => value(row, "FileDigest") === digest);
     const link = location && value(location, "Url");
-    if (!link) return null;
+    if (!link) return release;
     const url = new URL(link);
     // Delivery can use HTTP. Installation requires the full SHA-256 from the HTTPS SOAP response.
     if (!["https:", "http:"].includes(url.protocol) || !url.hostname.endsWith(".delivery.mp.microsoft.com") ||
         url.username || url.password) throw new Error("Windows Update returned an unexpected download URL.");
-    return { url, size, sha256: sha256.toString("hex") };
+    release.sources.push(
+      { label: "Microsoft Store (IPv4)", url, ipFlag: "--ipv4" },
+      { label: "Microsoft Store (IPv6)", url, ipFlag: "--ipv6" },
+    );
+    return release;
   }
   return null;
 }
 
-export async function resolveWindowsStoreRelease(version: string, arch: WindowsStoreArch): Promise<WindowsStoreRelease> {
+async function resolveOfflineSource(version: string, arch: WindowsStoreArch): Promise<WindowsMsixSource | undefined> {
+  const body = await windowsUpdateRequest(["--proto", "=https", "--max-time", "4", "--max-filesize", "65536", offlineFeed.href]);
+  const feed = JSON.parse(body) as { packageVersion: string; packages: Array<{ architecture: string; downloadUrl: string }> };
+  if (feed.packageVersion !== version) return;
+  const match = feed.packages.find(pkg => pkg.architecture === arch);
+  if (!match) return;
+  const url = new URL(match.downloadUrl);
+  if (url.protocol !== "https:" || url.origin !== offlineFeed.origin || url.username || url.password) {
+    throw new Error("OpenAI returned an unexpected offline MSIX URL.");
+  }
+  return { label: "OpenAI offline feed", url };
+}
+
+export async function resolveWindowsStoreRelease(version: string, arch: WindowsStoreArch, log: (message: string) => void): Promise<WindowsStoreRelease> {
+  const offline = resolveOfflineSource(version, arch).catch(error => {
+    log(`OpenAI offline feed unavailable: ${String(error)}`);
+  });
   // Different Store service responses can offer different builds during rollout.
   for (let attempt = 0; attempt < 3; attempt++) {
-    const offer = await resolveOffer(version, arch);
-    if (offer) return offer;
+    const offer = await resolveOffer(version, arch, log);
+    if (!offer) continue;
+    // Both sources must match the size and SHA-256 from Microsoft's HTTPS metadata.
+    const offlineSource = await offline;
+    if (offlineSource) offer.sources.push(offlineSource);
+    if (offer.sources.length) return offer;
   }
-  throw new Error(`Microsoft Store is not serving Codex ${version} for ${arch} yet.`);
+  throw new Error(`Could not resolve a download and Microsoft verification metadata for Codex ${version} (${arch}).`);
 }

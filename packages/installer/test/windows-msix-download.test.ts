@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { downloadWindowsMsix } from "../src/windows-msix-download";
+import type { WindowsStoreRelease } from "../src/windows-store-release";
+
+const body = "package";
+const storeUrl = new URL("http://tlu.dl.delivery.mp.microsoft.com/package");
+const offlineUrl = new URL("https://persistent.oaistatic.com/package");
+const release: WindowsStoreRelease = {
+  size: body.length,
+  sha256: createHash("sha256").update(body).digest("hex"),
+  sources: [
+    { label: "Microsoft IPv4", url: storeUrl, ipFlag: "--ipv4" },
+    { label: "Microsoft IPv6", url: storeUrl, ipFlag: "--ipv6" },
+    { label: "OpenAI", url: offlineUrl },
+  ],
+};
+
+function probeResult(speed: number, size = body.length, received = body.length) {
+  return `HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-${body.length - 1}/${size}\r\n\r\n\n206\t${received}\t${speed}`;
+}
+
+for (const corruptFastest of [false, true]) {
+  test(corruptFastest ? "rejects a corrupt download and tries the next measured source" : "downloads from the fastest measured source", async () => {
+    const root = mkdtempSync(join(tmpdir(), "codexdc-msix-download-"));
+    const file = join(root, "package.msix");
+    const fullDownloads: string[] = [];
+    try {
+      await downloadWindowsMsix(release, file, () => {}, async (args, options) => {
+        const fromOpenAI = args.at(-1) === offlineUrl.href;
+        if (args.includes("--range")) {
+          assert.equal(options?.allowTimeout, true);
+          if (args.includes("--ipv6")) return probeResult(8_000_000, body.length + 1);
+          return fromOpenAI ? probeResult(2_000_000) : probeResult(1_000_000, body.length, 2);
+        }
+        assert.ok(!existsSync(file));
+        if (!fromOpenAI) assert.ok(args.includes("--ipv4"));
+        fullDownloads.push(fromOpenAI ? "OpenAI" : "Microsoft IPv4");
+        writeFileSync(file, corruptFastest && fromOpenAI ? "corrupt" : body);
+        return "200";
+      });
+      assert.equal(readFileSync(file, "utf8"), body);
+      assert.deepEqual(fullDownloads, corruptFastest ? ["OpenAI", "Microsoft IPv4"] : ["OpenAI"]);
+    } finally { rmSync(root, { force: true, recursive: true }); }
+  });
+}
+
+test("reports failure when no source serves the requested package range", async () => {
+  await assert.rejects(downloadWindowsMsix(release, "unused", () => {}, async args => {
+    assert.ok(args.includes("--range"));
+    return "HTTP/1.1 200 OK\r\n\r\n\n200\t7\t1000000";
+  }), /No Codex Desktop download source passed/);
+});

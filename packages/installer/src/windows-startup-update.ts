@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -8,9 +8,9 @@ import { isCodexRunning } from "./alerts.js";
 import { ensureUserPaths } from "./paths.js";
 import type { InstallerState } from "./state.js";
 import { logWindowsLaunch } from "./windows-launch-diagnostics.js";
+import { downloadWindowsMsix } from "./windows-msix-download.js";
 import { compareStoreVersions, queryInstalledStorePackage } from "./windows-store-update.js";
-import { codexStoreFamily, resolveWindowsStoreRelease, windowsStoreBuild, windowsUpdateRequest,
-  type WindowsStoreArch, type WindowsStoreRelease } from "./windows-store-release.js";
+import { codexStoreFamily, resolveWindowsStoreRelease, windowsStoreBuild, type WindowsStoreArch } from "./windows-store-release.js";
 
 const exec = promisify(execFile);
 const installScript = fileURLToPath(new URL("../assets/windows-install-msix.ps1", import.meta.url));
@@ -64,7 +64,7 @@ export async function acquireWindowsUpdateLock(root: string): Promise<() => Prom
 
 async function confirmUpdate(installed: string, version: string): Promise<boolean> {
   const message = `Install Codex Desktop ${version} before opening CodexDC?\n\n` +
-    `Installed package: ${installed}. CodexDC will download the signed MSIX from Microsoft. ` +
+    `Installed package: ${installed}. CodexDC will download the signed MSIX from Microsoft or OpenAI. ` +
     "Windows will ask for administrator approval if needed. Choose No to open the current version.";
   return await powerShell(`Add-Type -AssemblyName System.Windows.Forms
     [Console]::WriteLine([Windows.Forms.MessageBox]::Show(${psString(message)}, 'Codex Desktop update',
@@ -76,18 +76,6 @@ async function notifyUpdateFailure(message: string): Promise<void> {
   await powerShell(`Add-Type -AssemblyName System.Windows.Forms
     $null = [Windows.Forms.MessageBox]::Show(${psString(`${message}\n\nCodexDC will continue starting with the installed package.`)},
       'Codex Desktop update skipped', [Windows.Forms.MessageBoxButtons]::OK, [Windows.Forms.MessageBoxIcon]::Warning)`);
-}
-
-async function downloadMsix(release: WindowsStoreRelease, file: string): Promise<void> {
-  const status = await windowsUpdateRequest(["--proto", "=https,http", "--max-time", "1200",
-    "--max-filesize", String(release.size), "--output", file, "--write-out", "%{http_code}", release.url.href]);
-  if (status !== "200") throw new Error(`Microsoft's MSIX download returned HTTP ${status}.`);
-  if (statSync(file).size !== release.size) throw new Error("Incomplete MSIX download.");
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(file)) hash.update(chunk);
-  if (hash.digest("hex") !== release.sha256) {
-    throw new Error("The downloaded MSIX does not match Microsoft's package metadata.");
-  }
 }
 
 async function installMsix(file: string, version: string, arch: WindowsStoreArch, sha256: string): Promise<boolean> {
@@ -131,7 +119,7 @@ const services = {
   latest: windowsStoreBuild,
   confirm: confirmUpdate,
   resolve: resolveWindowsStoreRelease,
-  download: downloadMsix,
+  download: downloadWindowsMsix,
   install: installMsix,
   isRunning: isCodexRunning,
   notice: notifyUpdateFailure,
@@ -162,11 +150,13 @@ export async function offerWindowsDesktopUpdate(state: InstallerState, deps = se
     if (!accepted) return installedSource;
     if (deps.isRunning(state.appRoot)) throw new Error("CodexDC is already open.");
     deps.log(`Preparing Windows Store package ${latest} for ${arch}`);
-    const release = await deps.resolve(latest, arch);
+    const release = await deps.resolve(latest, arch, deps.log);
     work = mkdtempSync(join(userRoot, ".desktop-msix-"));
     const file = join(work, "ChatGPT.msix");
-    console.log(`Downloading Codex Desktop ${latest} (${Math.ceil(release.size / 1e6)} MB)...`);
-    await deps.download(release, file);
+    await deps.download(release, file, message => {
+      console.log(message);
+      deps.log(message);
+    });
     if (deps.isRunning(state.appRoot)) throw new Error("CodexDC opened while the update was downloading.");
     if (!await deps.install(file, latest, arch, release.sha256)) {
       deps.log("Windows desktop update cancelled");

@@ -16,7 +16,10 @@ function fixture() {
   const root = mkdtempSync(join(tmpdir(), "codexdc-msix-test-"));
   const calls: string[] = [];
   let version = "26.1201.5006.0";
-  const release = { size: 2, sha256: "a".repeat(64), url: new URL("https://tlu.dl.delivery.mp.microsoft.com/package") };
+  const release = {
+    size: 2, sha256: "a".repeat(64),
+    sources: [{ label: "Microsoft Store (IPv4)", url: new URL("https://tlu.dl.delivery.mp.microsoft.com/package") }],
+  };
   const deps = {
     acquire: async () => async () => { calls.push("release"); },
     installed: () => ({ version, installLocation: "C:\\WindowsApps\\Codex" }),
