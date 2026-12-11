@@ -6,7 +6,7 @@ import { copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, rea
 import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import * as asar from "@electron/asar";
+import { writeAsar } from "../packages/installer/dist/asar.js";
 import { desktopFingerprint } from "../packages/sdk/dist/desktop-fingerprint.js";
 
 if (process.platform !== "win32") throw new Error("This smoke test requires Windows.");
@@ -62,7 +62,7 @@ try {
     app.on("quit",()=>{try{server.kill()}catch{}});
     setTimeout(()=>app.exit(0),15000);
   `);
-  await asar.createPackage(fixture, join(resources, "app.asar"));
+  await writeAsar(fixture, join(resources, "app.asar"));
   setWindowsEmbeddedAsarIntegrity(join(root, "ChatGPT.exe"), readHeaderHash(join(resources, "app.asar")).headerHash);
   const resultFile = join(root, "result.json");
   const env = { ...process.env, CODEX_ELECTRON_USER_DATA_PATH: join(root, "profile"),

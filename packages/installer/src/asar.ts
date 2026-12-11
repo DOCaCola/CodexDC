@@ -6,11 +6,12 @@
  * (the leading length-prefixed JSON blob), not the entire file. @electron/asar
  * exposes this via `getRawHeader()`.
  */
-import asar from "@electron/asar";
+import asar, { type CreateOptions } from "@electron/asar";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdtempSync, rmSync, cpSync, existsSync, renameSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { finished } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
 export interface AsarHeaderInfo {
@@ -18,6 +19,11 @@ export interface AsarHeaderInfo {
   headerHash: string;
   /** The decoded header object (the directory tree). */
   header: unknown;
+}
+
+export async function writeAsar(src: string, dest: string, options: CreateOptions = {}): Promise<void> {
+  const output = await asar.createPackageWithOptions(src, dest, options);
+  await finished(output);
 }
 
 export function readHeaderHash(asarPath: string): AsarHeaderInfo {
@@ -56,7 +62,7 @@ export async function patchAsar(
     asar.extractAll(asarPath, extractDir);
     await mutate(extractDir);
 
-    await asar.createPackageWithOptions(extractDir, outAsar, {
+    await writeAsar(extractDir, outAsar, {
       globOptions: { dot: true },
       ...originalUnpackOptions,
     });
@@ -73,6 +79,7 @@ export async function patchAsar(
     }
     try {
       renameSync(stagingPath, asarPath);
+      asar.uncache(asarPath);
     } catch (e) {
       try { unlinkSync(stagingPath); } catch { /* best effort */ }
       throw annotatePermError(e, asarPath);

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import asar from "@electron/asar";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { writeAsar } from "../src/asar";
 import {
   collectOwlBridgeReport,
   codexPlusPlusPaths,
@@ -113,7 +113,7 @@ test("collectOwlBridgeReport reports install-time Owl bridge capabilities while 
       join(src, ".vite", "build", "main.js"),
       "globalThis.__codexpp_window_services__ = services;",
     );
-    await asar.createPackageWithOptions(src, codex.asarPath, {
+    await writeAsar(src, codex.asarPath, {
       globOptions: { dot: true },
     });
 

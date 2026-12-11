@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { writeAsar } from "../src/asar";
 import { injectLoader, patchWindowsShellHarness } from "../src/commands/install";
 import {
   WINDOWS_SHELL_HARNESS_KEY,
@@ -37,11 +38,10 @@ test("loader injection requires Windows shell helpers only for Windows targets",
     writeFileSync(join(src, "package.json"), JSON.stringify({ main: "main.js" }));
     writeFileSync(join(src, "main.js"),
       "let M=FM({buildFlavor:a,allowDevtools:p,globalState:j.globalState,getGlobalStateForHost:j.getGlobalStateForHost,desktopRoot:j.desktopRoot,preloadPath:j.preloadPath,repoRoot:j.repoRoot,disposables:k});");
-    await asar.createPackage(src, asarPath);
+    await writeAsar(src, asarPath);
     const quiet = () => {};
     await assert.rejects(injectLoader({ asarPath, platform: "win32" }, root, quiet), /Windows shell harness patch point not found/);
     assert.equal(await injectLoader({ asarPath, platform: "darwin" }, root, quiet), "main.js");
-    asar.uncache(asarPath);
     assert.equal(JSON.parse(asar.extractFile(asarPath, "package.json").toString()).main, "codexdc-loader.cjs");
     assert.match(asar.extractFile(asarPath, "main.js").toString(), /globalThis\.__codexpp_window_services__=M/);
   } finally {
