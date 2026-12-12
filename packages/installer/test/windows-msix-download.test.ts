@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { downloadWindowsMsix } from "../src/windows-msix-download";
+import { availableWindowsMsixSources, downloadWindowsMsix } from "../src/windows-msix-download";
 import type { WindowsStoreRelease } from "../src/windows-store-release";
 
 const body = "package";
@@ -23,6 +23,19 @@ const release: WindowsStoreRelease = {
 function probeResult(speed: number, size = body.length, received = body.length) {
   return `HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-${body.length - 1}/${size}\r\n\r\n\n206\t${received}\t${speed}`;
 }
+
+test("availability requires a one-byte response for the expected MSIX size", async () => {
+  const messages: string[] = [];
+  const available = await availableWindowsMsixSources(release, message => messages.push(message), async args => {
+    assert.equal(args[args.indexOf("--range") + 1], "0-0");
+    assert.equal(args[args.indexOf("--max-filesize") + 1], "1");
+    if (args.includes("--ipv6")) throw new Error("HTTP 404");
+    const size = args.includes("--ipv4") ? release.size : release.size + 1;
+    return `HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-0/${size}\r\n\r\n\n206\t1\t0`;
+  });
+  assert.deepEqual(available, [release.sources[0]]);
+  assert.deepEqual(messages.map(message => message.split(" availability check failed")[0]), ["Microsoft IPv6", "OpenAI"]);
+});
 
 for (const corruptFastest of [false, true]) {
   test(corruptFastest ? "rejects a corrupt download and tries the next measured source" : "downloads from the fastest measured source", async () => {

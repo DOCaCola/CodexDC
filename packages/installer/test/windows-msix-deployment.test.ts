@@ -31,9 +31,19 @@ test("MSIX deployment only closes target processes after consent and restores th
         Export-ModuleMember -Function Add-AppxPackage
     }
     Import-Module $mock
-    function Confirm-CodexDeploymentRetry {
+    $writer = [pscustomobject]@{}
+    $writer | Add-Member -MemberType ScriptMethod -Name WriteLine -Value {
+        param([string]$Line)
+        if (($Line | ConvertFrom-Json).type -ne 'in-use') { throw 'unexpected launcher message' }
         $global:deployments.Add('confirm')
-        return $global:scenario -ne 'declined'
+    }
+    $reader = [pscustomobject]@{}
+    $reader | Add-Member -MemberType ScriptMethod -Name ReadLine -Value {
+        switch ($global:scenario) {
+            'declined' { return 'skip' }
+            'disconnected' { return $null }
+            default { return 'retry' }
+        }
     }
     function Get-InstalledCodexPackage {
         [pscustomobject]@{Version=[version]'26.1201.5006.0'; InstallLocation='C:\WindowsApps\Codex'}
@@ -55,7 +65,7 @@ test("MSIX deployment only closes target processes after consent and restores th
     function Start-Service([string]$Name) { $global:deployments.Add('start') }
 
     $results = [ordered]@{}
-    foreach ($case in 'normal', 'declined', 'retry', 'retry-error', 'other-error', 'different-service') {
+    foreach ($case in 'normal', 'declined', 'disconnected', 'retry', 'retry-error', 'other-error', 'different-service') {
         $global:scenario = $case
         $global:deployments.Clear()
         try { $outcome = Install-CodexPackage 'unused.msix' ([version]'26.1209.2433.0') }
@@ -71,6 +81,7 @@ test("MSIX deployment only closes target processes after consent and restores th
   assert.deepEqual(JSON.parse(output), {
     normal: { outcome: true, calls: ["normal"] },
     declined: { outcome: false, calls: ["normal", "confirm"] },
+    disconnected: { outcome: false, calls: ["normal", "confirm"] },
     retry: { outcome: true, calls: ["normal", "confirm", "stop", "wait", "force-target", "start"] },
     "retry-error": { outcome: "retry failed", calls: ["normal", "confirm", "stop", "wait", "force-target", "start"] },
     "other-error": { outcome: "unrelated deployment failure", calls: ["normal"] },

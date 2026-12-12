@@ -65,10 +65,10 @@ try {
         kill: () => { kills++; rows = []; },
       };
       const state = { appRoot: join(root, "app") };
-      assert.equal(guardWindowsLaunch(state, { provider: "bundled" }, root, deps), false);
+      assert.equal(await guardWindowsLaunch(state, { provider: "bundled" }, root, deps), false);
       assert.equal(kills, 0);
       deps.confirm = () => true;
-      assert.equal(guardWindowsLaunch(state, { provider: "bundled" }, root, deps), true);
+      assert.equal(await guardWindowsLaunch(state, { provider: "bundled" }, root, deps), true);
       assert.equal(kills, 1);
       const desktop = {
         pid: 100, parentPid: 1, executable: join(root, "app", "ChatGPT.exe"),

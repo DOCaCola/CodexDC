@@ -81,7 +81,7 @@ test("an inaccessible desktop main process is reported instead of silently ignor
   assert.throws(() => findLaunchConflicts([{ ...desktop, executable: "" }], expected, () => loaded), /cannot be inspected/);
 });
 
-test("Cancel does not terminate anything; Kill authorizes only the displayed instances", { skip: process.platform !== "win32" }, () => {
+test("Cancel does not terminate anything; Kill authorizes only the displayed instances", { skip: process.platform !== "win32" }, async () => {
   const root = mkdtempSync(join(tmpdir(), "codexdc-guard-"));
   try {
     writeFileSync(join(root, "ChatGPT.exe"), "fixture");
@@ -100,20 +100,20 @@ test("Cancel does not terminate anything; Kill authorizes only the displayed ins
       readLoaded: () => null,
       identifyDesktop: () => true,
     };
-    assert.equal(guardWindowsLaunch(state, { provider: "bundled" }, root, deps), false);
+    assert.equal(await guardWindowsLaunch(state, { provider: "bundled" }, root, deps), false);
     assert.deepEqual(killed, []);
     deps.confirm = () => true;
-    assert.equal(guardWindowsLaunch(state, { provider: "bundled" }, root, deps), true);
+    assert.equal(await guardWindowsLaunch(state, { provider: "bundled" }, root, deps), true);
     assert.deepEqual(killed, [10]);
     processes = [running];
     deps.kill = () => { processes = [{ ...running, pid: 50 }]; };
-    assert.throws(() => guardWindowsLaunch(state, { provider: "bundled" }, root, deps), /still running/);
+    await assert.rejects(guardWindowsLaunch(state, { provider: "bundled" }, root, deps), /still running/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("a backend elevation mismatch uses the Cancel/Kill flow even when the runtime and backend path match", {
   skip: process.platform !== "win32",
-}, () => {
+}, async () => {
   const root = mkdtempSync(join(tmpdir(), "codexdc-elevation-"));
   try {
     const executable = join(root, "ChatGPT.exe");
@@ -143,10 +143,10 @@ test("a backend elevation mismatch uses the Cancel/Kill flow even when the runti
     };
     const state = { appRoot: root } as InstallerState;
     const selection = { provider: "development" as const, development: { executable: backend, version: "test" } };
-    assert.equal(guardWindowsLaunch(state, selection, root, deps), false);
+    assert.equal(await guardWindowsLaunch(state, selection, root, deps), false);
     assert.equal(kills, 0);
     deps.confirm = () => true;
-    assert.equal(guardWindowsLaunch(state, selection, root, deps), true);
+    assert.equal(await guardWindowsLaunch(state, selection, root, deps), true);
     assert.equal(kills, 1);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

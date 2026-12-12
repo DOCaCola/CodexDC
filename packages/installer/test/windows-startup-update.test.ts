@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -11,6 +11,7 @@ const state = {
   managedCopy: true,
 } as InstallerState;
 const latest = "26.1209.2433.0";
+const checking = `Checking download availability for Codex Desktop ${latest} (x64)`;
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "codexdc-msix-test-"));
@@ -31,8 +32,13 @@ function fixture() {
       calls.push("resolve");
       return release;
     },
-    download: async (offer: typeof release, file: string) => {
+    availableSources: async (offer: typeof release) => {
       assert.equal(offer, release);
+      calls.push("probe");
+      return release.sources;
+    },
+    download: async (offer: typeof release, file: string) => {
+      assert.deepEqual(offer, release);
       calls.push("download");
       writeFileSync(file, "PK");
     },
@@ -50,12 +56,12 @@ function fixture() {
   return { root, calls, deps };
 }
 
-test("startup asks before downloading, then verifies registration and cleans up", async () => {
+test("startup checks availability, asks before downloading, then verifies registration and cleans up", async () => {
   const { root, calls, deps } = fixture();
   try {
     assert.equal(await offerWindowsDesktopUpdate(state, deps, root), "C:\\WindowsApps\\Codex\\app");
     assert.deepEqual(calls, [
-      "confirm", `Preparing Windows Store package ${latest} for x64`, "resolve", "download", "install",
+      checking, "resolve", "probe", "confirm", "download", "install",
       `Windows registered Codex Desktop ${latest}; refreshing the managed copy`, "release",
     ]);
     await offerWindowsDesktopUpdate(state, deps, root);
@@ -69,12 +75,30 @@ test("declining the offer or cancelling UAC continues startup", async () => {
     const confirm = deps.confirm;
     deps.confirm = async () => false;
     await offerWindowsDesktopUpdate(state, deps, root);
-    assert.deepEqual(calls, ["release"]);
+    assert.deepEqual(calls, [checking, "resolve", "probe", "release"]);
     deps.confirm = confirm;
     deps.install = async () => false;
     await offerWindowsDesktopUpdate(state, deps, root);
     assert.equal(calls.at(-2), "Windows desktop update cancelled");
     assert.ok(!calls.some(call => call.startsWith("notice:")));
+  } finally { rmSync(root, { force: true, recursive: true }); }
+});
+
+test("an advertised build is skipped silently when its package metadata or download is unavailable", async () => {
+  const { root, calls, deps } = fixture();
+  const olderMirror = { ...state, appRoot: state.appRoot.replace("26.1201.5006.0", "26.1120.6357.0") };
+  try {
+    const resolve = deps.resolve;
+    deps.resolve = async () => { throw new Error("Missing package metadata."); };
+    assert.equal(await offerWindowsDesktopUpdate(olderMirror, deps, root), "C:\\WindowsApps\\Codex\\app");
+    assert.deepEqual(calls, [checking, "Windows desktop update skipped: Missing package metadata.", "release"]);
+
+    calls.length = 0;
+    deps.resolve = resolve;
+    deps.availableSources = async () => [];
+    assert.equal(await offerWindowsDesktopUpdate(olderMirror, deps, root), "C:\\WindowsApps\\Codex\\app");
+    assert.deepEqual(calls, [checking, "resolve", `Codex Desktop ${latest} is advertised, but no source serves the MSIX yet`, "release"]);
+    assert.deepEqual(readdirSync(root), []);
   } finally { rmSync(root, { force: true, recursive: true }); }
 });
 

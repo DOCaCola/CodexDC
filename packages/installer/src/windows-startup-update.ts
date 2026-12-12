@@ -1,14 +1,17 @@
 import { execFile, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer, type Socket } from "node:net";
 import { join, win32 } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { isCodexRunning } from "./alerts.js";
 import { ensureUserPaths } from "./paths.js";
 import type { InstallerState } from "./state.js";
+import { confirmInLaunchConsole, waitInLaunchConsole } from "./windows-launch-console.js";
 import { logWindowsLaunch } from "./windows-launch-diagnostics.js";
-import { downloadWindowsMsix } from "./windows-msix-download.js";
+import { availableWindowsMsixSources, downloadWindowsMsix } from "./windows-msix-download.js";
 import { compareStoreVersions, queryInstalledStorePackage } from "./windows-store-update.js";
 import { codexStoreFamily, resolveWindowsStoreRelease, windowsStoreBuild, type WindowsStoreArch } from "./windows-store-release.js";
 
@@ -20,7 +23,7 @@ const shell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "Windows
 const shellArgs = (script: string) => ["-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", encode(script)];
 
 async function powerShell(script: string, env = process.env): Promise<string> {
-  const { stdout } = await exec(shell, shellArgs(script), { windowsHide: false, env }).catch(error => {
+  const { stdout } = await exec(shell, shellArgs(script), { windowsHide: true, env }).catch(error => {
     throw new Error(`The Windows update helper did not complete (PowerShell ${error.code ?? "error"}).`);
   });
   return stdout.trim();
@@ -63,27 +66,73 @@ export async function acquireWindowsUpdateLock(root: string): Promise<() => Prom
 }
 
 async function confirmUpdate(installed: string, version: string): Promise<boolean> {
-  const message = `Install Codex Desktop ${version} before opening CodexDC?\n\n` +
-    `Installed package: ${installed}. CodexDC will download the signed MSIX from Microsoft or OpenAI. ` +
-    "Windows will ask for administrator approval if needed. Choose No to open the current version.";
-  return await powerShell(`Add-Type -AssemblyName System.Windows.Forms
-    [Console]::WriteLine([Windows.Forms.MessageBox]::Show(${psString(message)}, 'Codex Desktop update',
-      [Windows.Forms.MessageBoxButtons]::YesNo, [Windows.Forms.MessageBoxIcon]::Question,
-      [Windows.Forms.MessageBoxDefaultButton]::Button2))`) === "Yes";
+  return confirmInLaunchConsole(`Codex Desktop ${version} is available (installed: ${installed})`,
+    `Download and install ${version}`, `Start with ${installed}`);
 }
 
 async function notifyUpdateFailure(message: string): Promise<void> {
-  await powerShell(`Add-Type -AssemblyName System.Windows.Forms
-    $null = [Windows.Forms.MessageBox]::Show(${psString(`${message}\n\nCodexDC will continue starting with the installed package.`)},
-      'Codex Desktop update skipped', [Windows.Forms.MessageBoxButtons]::OK, [Windows.Forms.MessageBoxIcon]::Warning)`);
+  console.warn(`Codex Desktop update skipped. ${message}`);
+  await waitInLaunchConsole("Start with the installed version");
+}
+
+async function handleInstallMessages(socket: Socket, nonce: string, reportError: (message: string) => void): Promise<void> {
+  socket.setTimeout(5000, () => socket.destroy());
+  const lines = createInterface({ input: socket, crlfDelay: Infinity });
+  let authenticated = false;
+  for await (const line of lines) {
+    const event = JSON.parse(line) as { type: string; message: string };
+    if (!authenticated) {
+      if (event.type !== "hello" || event.message !== nonce) {
+        socket.destroy();
+        return;
+      }
+      authenticated = true;
+      socket.setTimeout(0);
+      continue;
+    }
+    if (event.type === "in-use") {
+      console.warn("Windows reports that the official Codex Desktop package is in use (0x80073D02). " +
+        "Retrying can interrupt active tasks and temporarily stop the Codex sandbox service.");
+      const retry = await confirmInLaunchConsole("How should CodexDC continue?",
+        "Close the official Codex processes and retry", "Skip update and start the installed version");
+      socket.write(retry ? "retry\n" : "skip\n");
+    } else if (event.type === "warning") {
+      logWindowsLaunch(event.message);
+      console.warn(event.message);
+      await waitInLaunchConsole("Acknowledge the sandbox service warning");
+      socket.write("continue\n");
+    } else if (event.type === "error") {
+      reportError(event.message);
+    }
+  }
 }
 
 async function installMsix(file: string, version: string, arch: WindowsStoreArch, sha256: string): Promise<boolean> {
+  // ShellExecute RunAs cannot inherit the launcher's input and output pipes.
+  const pipeName = `CodexDC.WindowsMsix.${randomUUID()}`;
+  const nonce = randomUUID();
+  let connection: Socket | undefined;
+  let messages: Promise<void> | undefined;
+  let installerError: string | undefined;
+  const server = createServer(socket => {
+    connection = socket;
+    messages = handleInstallMessages(socket, nonce, message => { installerError = message; }).catch(error => {
+      installerError = `Could not communicate with the Windows update helper: ${String(error)}`;
+      socket.destroy();
+    });
+  });
+  server.maxConnections = 1;
   // Capture the installer script before UAC so the elevated process only executes
   // the approved invocation, even if the script file is changed while UAC is open.
   const command = `& {\n${readFileSync(installScript, "utf8")}\n} -PackagePath ${psString(file)} ` +
-    `-PackageVersion ${psString(version)} -Architecture ${psString(arch)} -Sha256 ${psString(sha256)} -ExpectedSid `;
-  const result = await powerShell(`
+    `-PackageVersion ${psString(version)} -Architecture ${psString(arch)} -Sha256 ${psString(sha256)} ` +
+    `-LauncherPipe '${pipeName}' -LauncherPid ${process.pid} -LauncherNonce '${nonce}' -ExpectedSid `;
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(`\\\\.\\pipe\\${pipeName}`, resolve);
+  });
+  try {
+    const result = await powerShell(`
     $ErrorActionPreference = 'Stop'
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
     $admin = [Security.Principal.WindowsPrincipal]::new($id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -96,7 +145,7 @@ async function installMsix(file: string, version: string, arch: WindowsStoreArch
         & $shell @childArgs
         $code = $LASTEXITCODE
     } else {
-        try { $child = Start-Process -FilePath $shell -ArgumentList $childArgs -Verb RunAs -Wait -PassThru }
+        try { $child = Start-Process -FilePath $shell -ArgumentList $childArgs -Verb RunAs -WindowStyle Hidden -Wait -PassThru }
         catch {
             for ($err = $_.Exception; $null -ne $err; $err = $err.InnerException) {
                 if ($err -is [ComponentModel.Win32Exception] -and $err.NativeErrorCode -eq 1223) {
@@ -109,8 +158,17 @@ async function installMsix(file: string, version: string, arch: WindowsStoreArch
         $code = $child.ExitCode
     }
     if ($code -eq 2) { [Console]::WriteLine('cancelled'); exit 0 }
-    exit $code`, { ...process.env, CODEXDC_MSIX_COMMAND: command });
-  return result !== "cancelled";
+    exit $code`, { ...process.env, CODEXDC_MSIX_COMMAND: command }).catch(async error => {
+      await messages;
+      throw installerError ? new Error(installerError) : error;
+    });
+    await messages;
+    if (installerError) throw new Error(installerError);
+    return result !== "cancelled";
+  } finally {
+    connection?.destroy();
+    server.close();
+  }
 }
 
 const services = {
@@ -119,6 +177,7 @@ const services = {
   latest: windowsStoreBuild,
   confirm: confirmUpdate,
   resolve: resolveWindowsStoreRelease,
+  availableSources: availableWindowsMsixSources,
   download: downloadWindowsMsix,
   install: installMsix,
   isRunning: isCodexRunning,
@@ -146,14 +205,19 @@ export async function offerWindowsDesktopUpdate(state: InstallerState, deps = se
     }
     const latest = await deps.latest();
     if (compareStoreVersions(latest, installed.version) <= 0) return installedSource;
+    deps.log(`Checking download availability for Codex Desktop ${latest} (${arch})`);
+    const release = await deps.resolve(latest, arch, deps.log);
+    const sources = await deps.availableSources(release, deps.log);
+    if (!sources.length) {
+      deps.log(`Codex Desktop ${latest} is advertised, but no source serves the MSIX yet`);
+      return installedSource;
+    }
     accepted = await deps.confirm(installed.version, latest);
     if (!accepted) return installedSource;
     if (deps.isRunning(state.appRoot)) throw new Error("CodexDC is already open.");
-    deps.log(`Preparing Windows Store package ${latest} for ${arch}`);
-    const release = await deps.resolve(latest, arch, deps.log);
     work = mkdtempSync(join(userRoot, ".desktop-msix-"));
     const file = join(work, "ChatGPT.msix");
-    await deps.download(release, file, message => {
+    await deps.download({ ...release, sources }, file, message => {
       console.log(message);
       deps.log(message);
     });

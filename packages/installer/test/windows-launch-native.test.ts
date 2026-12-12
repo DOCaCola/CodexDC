@@ -3,7 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { resolve } from "node:path";
 import test from "node:test";
-import { windowsGuardProcessOptions, type DesktopProcess } from "../src/windows-launch-guard.js";
+import type { DesktopProcess } from "../src/windows-launch-guard.js";
 
 const script = resolve("packages/installer/assets/windows-launch-guard.ps1");
 const invoke = (action: string, targets?: DesktopProcess[]) => execFileSync("powershell.exe", [
@@ -67,46 +67,4 @@ test("native kill revalidates identity and stops only the confirmed disposable p
       if (pid) try { process.kill(pid); } catch { /* Disposable process already exited. */ }
     }
   }
-});
-
-test("Windows warning is natively visible with exactly two buttons and Cancel handles Enter and Escape", { skip: process.platform !== "win32" }, () => {
-  const output = execFileSync("powershell.exe", [
-    "-NoProfile", "-NonInteractive", "-STA", "-Command", `
-      $ErrorActionPreference='Stop'
-      $source=[IO.File]::ReadAllText($env:CODEXDC_DIALOG_SCRIPT)
-      $start=$source.IndexOf('    Add-Type -AssemblyName System.Windows.Forms')
-      $end=$source.IndexOf('    try {', $start)
-      . ([scriptblock]::Create($source.Substring($start,$end-$start)))
-      Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class DialogVisibility {
-        [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
-      }'
-      try {
-        $buttons=@($form.Controls | Where-Object { $_ -is [Windows.Forms.Button] })
-        if ($buttons.Count -ne 2) { throw 'Expected exactly two buttons' }
-        if ($kill.Text -ne 'Kill and start CodexDC') { throw 'Wrong Kill label' }
-        if ($form.AcceptButton -ne $cancel -or $form.CancelButton -ne $cancel) { throw 'Cancel is not the default' }
-        $timer=New-Object Windows.Forms.Timer
-        $timer.Interval=250
-        $timer.Add_Tick({
-          $timer.Stop()
-          [Console]::Out.WriteLine("nativeVisible=" + [DialogVisibility]::IsWindowVisible($form.Handle))
-          $cancel.PerformClick()
-        })
-        $timer.Start()
-        if ($form.ShowDialog() -ne [Windows.Forms.DialogResult]::Cancel) { throw 'Cancel failed' }
-        'dialog passed'
-      } finally { $timer.Dispose(); $form.Dispose() }
-    `,
-  ], { ...windowsGuardProcessOptions("confirm", { CODEXDC_DIALOG_SCRIPT: script }), timeout: 15_000 });
-  assert.match(output, /dialog passed/);
-  assert.match(output, /nativeVisible=True/);
-});
-
-test("only the interactive helper is allowed to show windows", () => {
-  assert.equal(windowsGuardProcessOptions("inspect").windowsHide, true);
-  assert.equal(windowsGuardProcessOptions("kill").windowsHide, true);
-  assert.equal(windowsGuardProcessOptions("confirm").windowsHide, false);
-  assert.equal(windowsGuardProcessOptions("confirm").timeout, undefined);
-  assert.equal(windowsGuardProcessOptions("error").windowsHide, false);
-  assert.equal(windowsGuardProcessOptions("error").timeout, undefined);
 });

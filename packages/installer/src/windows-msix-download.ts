@@ -8,21 +8,33 @@ function sourceArgs(source: WindowsMsixSource): string[] {
   return ["--proto", source.url.protocol === "https:" ? "=https" : "=http", ...(source.ipFlag ? [source.ipFlag] : [])];
 }
 
-async function probeSource(source: WindowsMsixSource, size: number, request: typeof windowsUpdateRequest): Promise<number> {
-  const sample = Math.min(4 * mib, size);
+async function probeSource(
+  source: WindowsMsixSource, size: number, sample: number, request: typeof windowsUpdateRequest,
+): Promise<number> {
   const range = `0-${sample - 1}`;
   const result = await request([...sourceArgs(source), "--connect-timeout", "2", "--max-time", "4",
     "--max-filesize", String(sample), "--range", range, "--output", "NUL", "--dump-header", "-",
     "--write-out", "\n%{http_code}\t%{size_download}\t%{speed_download}", source.url.href], { allowTimeout: true });
   const [httpStatus, downloaded, speedText] = result.slice(result.lastIndexOf("\n") + 1).split("\t");
   const contentRange = /^content-range:[ \t]*([^\r\n]+)/im.exec(result)?.[1]?.trim();
-  const speed = Number(speedText);
   const bytes = Number(downloaded);
   if (httpStatus !== "206" || contentRange !== `bytes ${range}/${size}` ||
-      !Number.isInteger(bytes) || bytes <= 0 || bytes > sample || !Number.isFinite(speed) || speed <= 0) {
-    throw new Error("The speed test did not return data for the requested MSIX range.");
+      !Number.isInteger(bytes) || bytes <= 0 || bytes > sample) {
+    throw new Error("The server did not return data for the requested MSIX range.");
   }
-  return speed;
+  return Number(speedText);
+}
+
+export async function availableWindowsMsixSources(
+  release: WindowsStoreRelease, log: (message: string) => void, request = windowsUpdateRequest,
+): Promise<WindowsMsixSource[]> {
+  const checks = await Promise.allSettled(release.sources.map(source => probeSource(source, release.size, 1, request)));
+  return release.sources.filter((source, index) => {
+    const check = checks[index]!;
+    if (check.status === "fulfilled") return true;
+    log(`${source.label} availability check failed: ${String(check.reason)}`);
+    return false;
+  });
 }
 
 async function downloadMsix(
@@ -80,7 +92,8 @@ export async function downloadWindowsMsix(
   // Probe one source at a time so the samples don't compete for local bandwidth.
   for (const source of release.sources) {
     try {
-      const speed = await probeSource(source, release.size, request);
+      const speed = await probeSource(source, release.size, Math.min(4 * mib, release.size), request);
+      if (!Number.isFinite(speed) || speed <= 0) throw new Error("The download speed could not be measured.");
       ranked.push({ source, speed });
       report(`${source.label}: ${(speed / mib).toFixed(2)} MiB/s`);
     } catch (error) {

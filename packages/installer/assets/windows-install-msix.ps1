@@ -3,10 +3,33 @@ param(
     [Parameter(Mandatory = $true)][version]$PackageVersion,
     [Parameter(Mandatory = $true)][ValidateSet('x64', 'arm64')][string]$Architecture,
     [Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{64}$')][string]$Sha256,
-    [Parameter(Mandatory = $true)][string]$ExpectedSid
+    [Parameter(Mandatory = $true)][string]$ExpectedSid,
+    [Parameter(Mandatory = $true)][string]$LauncherPipe,
+    [Parameter(Mandatory = $true)][uint32]$LauncherPid,
+    [Parameter(Mandatory = $true)][string]$LauncherNonce
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Assert-CodexLauncherPipe($Pipe, [uint32]$ProcessId) {
+    Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+public static class CodexLauncherPipe {
+    [DllImport("kernel32.dll")]
+    public static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint pid);
+}
+'@
+    [uint32]$serverPid = 0
+    if (![CodexLauncherPipe]::GetNamedPipeServerProcessId($Pipe.SafePipeHandle, [ref]$serverPid) -or $serverPid -ne $ProcessId) {
+        throw 'The Windows update helper could not verify the CodexDC launcher.'
+    }
+}
+
+function Send-CodexLauncherMessage([string]$Type, [string]$Message) {
+    $writer.WriteLine((@{ type = $Type; message = $Message } | ConvertTo-Json -Compress))
+}
 
 function Get-InstalledCodexPackage {
     Appx\Get-AppxPackage -Name OpenAI.Codex |
@@ -23,14 +46,8 @@ function Test-PackageInUse($Record) {
 }
 
 function Confirm-CodexDeploymentRetry {
-    Add-Type -AssemblyName System.Windows.Forms
-    return [Windows.Forms.MessageBox]::Show(
-        "Windows reports that the installed Codex package is in use (0x80073D02).`n`n" +
-        "Choose Yes to let Windows close processes associated with the official Codex package, temporarily stop its sandbox service, and retry. " +
-        "Finish active tasks and save your work before choosing Yes. Choose No to skip the update.",
-        'Codex Desktop is in use', [Windows.Forms.MessageBoxButtons]::YesNo,
-        [Windows.Forms.MessageBoxIcon]::Warning, [Windows.Forms.MessageBoxDefaultButton]::Button2
-    ) -eq [Windows.Forms.DialogResult]::Yes
+    Send-CodexLauncherMessage 'in-use' ''
+    return $reader.ReadLine() -ceq 'retry'
 }
 
 function Install-CodexPackage([string]$Path, [version]$Version) {
@@ -66,15 +83,25 @@ function Install-CodexPackage([string]$Path, [version]$Version) {
         if ($restartService) {
             try { Start-Service -Name $serviceName }
             catch {
-                $null = [Windows.Forms.MessageBox]::Show(
-                    "Windows could not restart the Codex sandbox service.`n`n$($_.Exception.Message)",
-                    'Codex sandbox service', [Windows.Forms.MessageBoxButtons]::OK, [Windows.Forms.MessageBoxIcon]::Warning)
+                Send-CodexLauncherMessage 'warning' "Windows could not restart the Codex sandbox service. $($_.Exception.Message)"
+                $null = $reader.ReadLine()
             }
         }
     }
 }
 
 try {
+    # The launcher can identify this client but cannot impersonate its elevated token.
+    $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', $LauncherPipe, [IO.Pipes.PipeDirection]::InOut,
+        [IO.Pipes.PipeOptions]::None, [Security.Principal.TokenImpersonationLevel]::Identification)
+    $pipe.Connect(5000)
+    Assert-CodexLauncherPipe $pipe $LauncherPid
+    $encoding = [Text.UTF8Encoding]::new($false)
+    $reader = [IO.StreamReader]::new($pipe, $encoding)
+    $writer = [IO.StreamWriter]::new($pipe, $encoding)
+    $writer.AutoFlush = $true
+    Send-CodexLauncherMessage 'hello' $LauncherNonce
+
     $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent()
     if ($currentUser.User.Value -ne $ExpectedSid) {
         throw 'Approve UAC as the Windows user who started CodexDC.'
@@ -111,9 +138,8 @@ try {
     } finally { $stream.Dispose() }
     exit 0
 } catch {
-    Add-Type -AssemblyName System.Windows.Forms
-    $null = [Windows.Forms.MessageBox]::Show(
-        $_.Exception.Message, 'Codex Desktop update failed',
-        [Windows.Forms.MessageBoxButtons]::OK, [Windows.Forms.MessageBoxIcon]::Error)
+    if ($writer) { Send-CodexLauncherMessage 'error' $_.Exception.Message }
     exit 1
+} finally {
+    if ($pipe) { $pipe.Dispose() }
 }

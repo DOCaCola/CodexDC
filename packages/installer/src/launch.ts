@@ -26,7 +26,7 @@ async function launchManagedDesktop(): Promise<void> {
     const state = readState(paths.stateFile);
     if (!state) throw new Error("Install CodexDC first.");
     logWindowsLaunch("Checking running desktop, backend and elevation");
-    if (!guardWindowsLaunch(state, await prepareBackend(), paths.root)) {
+    if (!await guardWindowsLaunch(state, await prepareBackend(), paths.root)) {
       logWindowsLaunch("Launch cancelled");
       return;
     }
@@ -67,6 +67,7 @@ async function launchManagedDesktop(): Promise<void> {
   delete env.CODEXDC_DESKTOP_ARGS;
   delete env.CODEXDC_LAUNCH_CHECKED;
   delete env.CODEXDC_LAUNCH_PARENT;
+  delete env.CODEXDC_LAUNCH_SHORTCUT;
   console.log(`Starting desktop${state.codexVersion ? ` (Codex ${state.codexVersion})` : ""}: ${state.appRoot}`);
   if (process.platform === "darwin") {
     launchMacDesktop(state.appRoot, args, env);

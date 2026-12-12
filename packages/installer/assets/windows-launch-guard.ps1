@@ -1,11 +1,9 @@
-param([ValidateSet('inspect', 'confirm', 'kill', 'error')][string]$Action)
+param([ValidateSet('inspect', 'kill')][Parameter(Mandatory = $true)][string]$Action)
 $ErrorActionPreference = 'Stop'
 $session = (Get-Process -Id $PID).SessionId
 $owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 
-if ($Action -in @('inspect', 'kill')) {
-    Add-Type -Path (Join-Path $PSScriptRoot 'windows-process-control.cs')
-}
+Add-Type -Path (Join-Path $PSScriptRoot 'windows-process-control.cs')
 
 function Get-DesktopProcesses {
     $rows = @(Get-CimInstance Win32_Process -Filter "SessionId = $session")
@@ -32,53 +30,6 @@ if ($Action -eq 'inspect') {
         launcherElevated = [bool]$launcherElevated
         processes = @(Get-DesktopProcesses)
     } | ConvertTo-Json -Depth 3 -Compress
-    exit 0
-}
-
-if ($Action -eq 'confirm') {
-    Add-Type -AssemblyName System.Windows.Forms
-    Add-Type -AssemblyName System.Drawing
-    $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'CodexDC is already running with a different configuration'
-    $form.Size = New-Object System.Drawing.Size(620, 360)
-    $form.StartPosition = 'CenterScreen'
-    $form.FormBorderStyle = 'FixedDialog'
-    $form.MaximizeBox = $false
-    $form.MinimizeBox = $false
-    $form.TopMost = $true
-    $label = New-Object System.Windows.Forms.Label
-    $label.Location = New-Object System.Drawing.Point(20, 20)
-    $label.Size = New-Object System.Drawing.Size(560, 230)
-    $label.Text = [Environment]::GetEnvironmentVariable('CODEXDC_LAUNCH_WARNING')
-    $form.Controls.Add($label)
-    $kill = New-Object System.Windows.Forms.Button
-    $kill.Text = 'Kill and start CodexDC'
-    $kill.Size = New-Object System.Drawing.Size(210, 34)
-    $kill.Location = New-Object System.Drawing.Point(260, 268)
-    $kill.DialogResult = [System.Windows.Forms.DialogResult]::Yes
-    $cancel = New-Object System.Windows.Forms.Button
-    $cancel.Text = 'Cancel'
-    $cancel.Size = New-Object System.Drawing.Size(100, 34)
-    $cancel.Location = New-Object System.Drawing.Point(480, 268)
-    $cancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
-    $form.Controls.AddRange(@($kill, $cancel))
-    $form.AcceptButton = $cancel
-    $form.CancelButton = $cancel
-    $form.Add_Shown({ $cancel.Select() })
-    try {
-        if ($form.ShowDialog() -eq [System.Windows.Forms.DialogResult]::Yes) { 'kill' } else { 'cancel' }
-    } finally { $form.Dispose() }
-    exit 0
-}
-
-if ($Action -eq 'error') {
-    Add-Type -AssemblyName System.Windows.Forms
-    $null = [System.Windows.Forms.MessageBox]::Show(
-        [Environment]::GetEnvironmentVariable('CODEXDC_LAUNCH_ERROR'),
-        'CodexDC could not start',
-        [System.Windows.Forms.MessageBoxButtons]::OK,
-        [System.Windows.Forms.MessageBoxIcon]::Error
-    )
     exit 0
 }
 

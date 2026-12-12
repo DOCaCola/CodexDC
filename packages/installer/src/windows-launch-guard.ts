@@ -1,4 +1,4 @@
-import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +7,7 @@ import type { InstallerState } from "./state.js";
 import { backendEnvironment, type BackendState } from "./backend.js";
 import { resolveWindowsExecutable } from "./platform.js";
 import { desktopFingerprint } from "@codexdc/sdk/dist/desktop-fingerprint.js";
+import { confirmInLaunchConsole } from "./windows-launch-console.js";
 
 export interface DesktopProcess {
   pid: number;
@@ -36,20 +37,13 @@ export interface LaunchConflict {
 }
 
 const assets = fileURLToPath(new URL("../assets/", import.meta.url));
-export function windowsGuardProcessOptions(action: string, extraEnv: NodeJS.ProcessEnv = {}): ExecFileSyncOptionsWithStringEncoding {
-  return {
-    env: { ...process.env, ...extraEnv }, encoding: "utf8",
-    // SW_HIDE also hides the first WinForms dialog, not just the console.
-    windowsHide: action !== "confirm" && action !== "error",
-    // The user controls how long the confirmation dialog stays open.
-    ...(["confirm", "error"].includes(action) ? {} : { timeout: 30_000 }), maxBuffer: 4 * 1024 * 1024,
-  };
-}
-
-const nativeGuard = (action: string, extraEnv: NodeJS.ProcessEnv = {}) => execFileSync("powershell.exe", [
-  "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass",
+const nativeGuard = (action: "inspect" | "kill", extraEnv: NodeJS.ProcessEnv = {}) => execFileSync("powershell.exe", [
+  "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
   "-File", join(assets, "windows-launch-guard.ps1"), action,
-], windowsGuardProcessOptions(action, extraEnv)).trim();
+], {
+  env: { ...process.env, ...extraEnv }, encoding: "utf8", windowsHide: true,
+  timeout: 30_000, maxBuffer: 4 * 1024 * 1024,
+}).trim();
 
 export function inspectWindowsLaunch(): WindowsLaunchSnapshot {
   const snapshot = JSON.parse(nativeGuard("inspect")) as WindowsLaunchSnapshot;
@@ -120,16 +114,14 @@ export function findLaunchConflicts(
 
 const services = {
   inspect: inspectWindowsLaunch,
-  confirm: (conflicts: LaunchConflict[]) => nativeGuard("confirm", {
-    CODEXDC_LAUNCH_WARNING: [
+  confirm: (conflicts: LaunchConflict[]): boolean | Promise<boolean> => {
+    console.warn([
       "CodexDC needs to replace an existing Codex instance before starting.",
       ...conflicts.map(item => `${item.reason} (PID ${item.process.pid})`),
-      "",
-      "It cannot confirm that the instance is safe to close. Killing it interrupts active tasks and may lose unsent input.",
-      "",
-      "Kill the running instance and start CodexDC, or cancel?",
-    ].join("\n"),
-  }) === "kill",
+      "Killing it interrupts active tasks and may lose unsent input.",
+    ].join("\n"));
+    return confirmInLaunchConsole("How should CodexDC continue?", "Kill and start CodexDC", "Cancel launch");
+  },
   kill: (conflicts: LaunchConflict[]) => {
     nativeGuard("kill", { CODEXDC_LAUNCH_TARGETS: JSON.stringify(conflicts.map(item => item.process)) });
   },
@@ -146,12 +138,12 @@ const services = {
 };
 
 /** Always obtain an explicit choice before terminating an uncertain instance. */
-export function guardWindowsLaunch(
+export async function guardWindowsLaunch(
   state: InstallerState,
   backend: BackendState,
   userRoot: string,
   deps = services,
-): boolean {
+): Promise<boolean> {
   const executable = resolveWindowsExecutable(state.appRoot);
   const expected = {
     executable,
@@ -165,9 +157,9 @@ export function guardWindowsLaunch(
   };
   const conflicts = find();
   if (!conflicts.length) return true;
-  if (!deps.confirm(conflicts)) return false;
+  if (!await deps.confirm(conflicts)) return false;
   deps.kill(conflicts);
-  // A new instance appearing during the dialog is not covered by that consent.
+  // A new instance appearing during the prompt is not covered by that consent.
   if (find().length) throw new Error("A conflicting Codex instance is still running. Launch cancelled; try again.");
   return true;
 }
