@@ -50,6 +50,39 @@ test("clean development checkout pulls its upstream and rebuilds only when commi
   } finally { f.cleanup(); }
 });
 
+test("development startup retries a failed build without another upstream commit", () => {
+  const f = fixture();
+  try {
+    f.advance();
+    assert.throws(() => updateDevelopmentCheckout(f.checkout, true, true, {
+      ...f.services, build: () => { throw new Error("build failed"); },
+    }), /build failed/);
+    assert.equal(updateDevelopmentCheckout(f.checkout, true, false, f.services), false);
+    assert.equal(updateDevelopmentCheckout(f.checkout, true, true, f.services), true);
+    assert.equal(updateDevelopmentCheckout(f.checkout, true, true, f.services), false);
+    assert.deepEqual(f.calls, ["build"]);
+  } finally { f.cleanup(); }
+});
+
+test("Finder startup locates npm and Node with a system-only PATH", { skip: process.platform !== "darwin" }, () => {
+  const f = fixture();
+  const originalPath = process.env.PATH;
+  try {
+    const manifest = { name: "test-build", version: "1.0.0", scripts: { build: "node build.cjs" } };
+    writeFileSync(join(f.upstream, "package.json"), JSON.stringify(manifest));
+    writeFileSync(join(f.upstream, "package-lock.json"), JSON.stringify({ lockfileVersion: 3, packages: {} }));
+    writeFileSync(join(f.upstream, "build.cjs"), 'require("node:fs").writeFileSync("built", process.execPath)');
+    f.git(f.upstream, "add", ".");
+    f.advance();
+    process.env.PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+    assert.equal(updateDevelopmentCheckout(f.checkout, true), true);
+    assert.equal(readFileSync(join(f.checkout, "built"), "utf8"), process.execPath);
+  } finally {
+    process.env.PATH = originalPath;
+    f.cleanup();
+  }
+});
+
 for (const change of ["unstaged", "staged", "untracked", "commit"]) {
   test(`development startup preserves ${change} changes and warns without pulling`, () => {
     const f = fixture();
