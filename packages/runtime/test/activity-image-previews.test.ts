@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import type { Protocol } from "electron";
-import { installActivityImagePreviews, patchActivityImagePreviews } from "../src/activity-image-previews";
+import { patchActivityImagePreviews } from "../src/activity-image-previews";
+import { installRendererPatches } from "../src/renderer-scripts";
 
 // Small renderer fixtures with the same call, memo and module shapes as the bundle.
 const items = `
@@ -174,7 +175,7 @@ function installOnFakeProtocol() {
       registered.set(scheme, handler);
     },
   };
-  installActivityImagePreviews(protocol, message => warnings.push(message));
+  installRendererPatches(protocol, message => warnings.push(message));
   return { protocol, registered, warnings };
 }
 

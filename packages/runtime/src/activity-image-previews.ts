@@ -1,10 +1,6 @@
-import type { Protocol } from "electron";
-
 type Captures = Record<string, string>;
 type Rewrite = readonly [pattern: RegExp, replace: (groups: Captures, match: string) => string];
 
-const RENDERER_SCHEME = "app";
-const RENDERER_ASSET_HOST = "-";
 const ident = String.raw`[$\w]+`;
 const imageViewVersion = '"codexdc-viewed-image"';
 
@@ -100,39 +96,4 @@ function applyRewrites(source: string, rewrites: Rewrite[]): string | null {
     rewritten = rewritten.slice(0, hit.index) + replace(hit.groups ?? {}, hit[0]) + rewritten.slice(hit.index + hit[0].length);
   }
   return rewritten;
-}
-
-/** Patches one renderer script served at `pathname` and warns about patches whose code changed shape. */
-export function patchRendererScript(pathname: string, source: string, logWarning: (message: string) => void): string {
-  const { source: patched, failed } = patchActivityImagePreviews(source);
-  for (const name of failed) {
-    logWarning(`Activity image preview patch ${name} no longer matches ${pathname}`);
-  }
-  return patched;
-}
-
-/**
- * Codex serves its renderer from `app://-/` through one `protocol.handle`
- * call in its main process. Wrapping that handler patches the renderer
- * scripts in memory as they load, leaving Codex's archives untouched. Web
- * access reads the same scripts from disk and patches them the same way.
- */
-export function installActivityImagePreviews(
-  protocol: Pick<Protocol, "handle">,
-  logWarning: (message: string) => void,
-): void {
-  const stockHandle = protocol.handle.bind(protocol);
-  protocol.handle = (scheme, handler) => {
-    if (scheme !== RENDERER_SCHEME) return stockHandle(scheme, handler);
-    return stockHandle(scheme, async (request) => {
-      const response = await handler(request);
-      const url = new URL(request.url);
-      if (!response.ok || url.host !== RENDERER_ASSET_HOST || !url.pathname.endsWith(".js")) return response;
-
-      const source = patchRendererScript(url.pathname, await response.text(), logWarning);
-      const headers = new Headers(response.headers);
-      headers.delete("Content-Length");
-      return new Response(source, { status: response.status, statusText: response.statusText, headers });
-    });
-  };
 }

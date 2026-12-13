@@ -8,7 +8,7 @@
 import { ipcRenderer } from "electron";
 import { renderBackendSettings } from "./backend-settings";
 import { renderWebAccessSettings } from "./web-access-settings";
-import { findSettingsContentPanel } from "./settings-content";
+import { findSettingsContentPanel, hasSettingsNavMarker, SETTINGS_SIDEBAR_SELECTOR } from "./settings-content";
 import { placeSettingsGroupsAfterPersonal } from "./settings-sidebar-order";
 import {
   metadataBadgeClass,
@@ -213,12 +213,15 @@ export function startSettingsInjector(): void {
 
   tweakStore.subscribe(updateStoreUpdateBadge);
   const obs = new MutationObserver(scheduleInjection);
-  obs.observe(document.documentElement, { childList: true, subtree: true });
+  obs.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    attributeFilter: ["data-app-shell-active-page", "data-settings-nav-scroll-container"],
+  });
   state.observer = obs;
 
   window.addEventListener("popstate", onNav);
   window.addEventListener("hashchange", onNav);
-  document.addEventListener("click", onDocumentClick, true);
   for (const m of ["pushState", "replaceState"] as const) {
     const orig = history[m];
     history[m] = function (this: History, ...args: Parameters<typeof orig>) {
@@ -253,16 +256,6 @@ function onNav(): void {
   state.fingerprint = null;
   tryInject();
   maybeDumpDom();
-}
-
-function onDocumentClick(e: MouseEvent): void {
-  const target = e.target instanceof Element ? e.target : null;
-  const control = target?.closest("[role='link'],button,a");
-  if (!(control instanceof HTMLElement)) return;
-  if (compactSettingsText(control.textContent || "") !== "Back to app") return;
-  setTimeout(() => {
-    setSettingsSurfaceVisible(false, "back-to-app");
-  }, 0);
 }
 
 /** Opens Codex's Settings and shows the Tweak Store once Settings has mounted. */
@@ -484,189 +477,8 @@ function scheduleSettingsSurfaceHidden(): void {
   state.settingsSurfaceHideTimer = setTimeout(() => {
     state.settingsSurfaceHideTimer = null;
     const sidebar = findSidebarItemsGroup();
-    if (sidebar && isSettingsSidebarCandidate(sidebar)) return;
-    if (isSettingsTextVisible()) return;
-    setSettingsSurfaceVisible(false, "sidebar-not-found");
+    if (!sidebar) setSettingsSurfaceVisible(false, "sidebar-not-found");
   }, 1500);
-}
-
-function isSettingsTextVisible(): boolean {
-  return isCodexPpSettingsLabelSet(codexPpSettingsLabelsFrom(document));
-}
-
-function compactSettingsText(value: string): string {
-  return String(value || "").replace(/\s+/g, " ").trim();
-}
-
-const CODEXPP_CORE_SETTINGS_LABELS = [
-  "General",
-  "常规",
-  "通用",
-  "Appearance",
-  "外观",
-  "Configuration",
-  "配置",
-  "默认权限",
-  "Personalization",
-  "个性化",
-].map(normalizeCodexPpSettingsLabel);
-
-const CODEXPP_EXTENDED_SETTINGS_LABELS = [
-  "Account",
-  "账户",
-  "账号",
-  "General",
-  "常规",
-  "通用",
-  "Appearance",
-  "外观",
-  "Configuration",
-  "配置",
-  "默认权限",
-  "Personalization",
-  "个性化",
-  "Keyboard shortcuts",
-  "Archived chats",
-  "Usage",
-  "Computer use",
-  "Browser use",
-  "MCP servers",
-  "MCP Servers",
-  "MCP 服务器",
-  "Git",
-  "Environments",
-  "环境",
-  "Cloud Environments",
-  "Worktrees",
-  "Connections",
-  "Plugins",
-  "Skills",
-].map(normalizeCodexPpSettingsLabel);
-
-const CODEXPP_SETTINGS_ONLY_LABELS = [
-  "General",
-  "常规",
-  "通用",
-  "Appearance",
-  "外观",
-  "Configuration",
-  "配置",
-  "默认权限",
-  "Personalization",
-  "个性化",
-  "Keyboard shortcuts",
-  "Archived chats",
-  "Usage",
-  "Computer use",
-  "Browser use",
-  "MCP servers",
-  "MCP Servers",
-  "MCP 服务器",
-  "Git",
-  "Environments",
-  "环境",
-  "Cloud Environments",
-  "Worktrees",
-  "Connections",
-].map(normalizeCodexPpSettingsLabel);
-
-const CODEXPP_MAIN_APP_NAV_LABELS = [
-  "New chat",
-  "Quick chat",
-  "快速对话",
-  "Search",
-  "搜索",
-  "Plugins",
-  "插件",
-  "Automations",
-  "Automation",
-  "自动化",
-  "Chats",
-  "Chat",
-  "对话",
-  "Projects",
-  "项目",
-  "Pinned",
-  "Settings",
-  "设置",
-  "Work locally",
-].map(normalizeCodexPpSettingsLabel);
-
-function normalizeCodexPpSettingsLabel(value: string): string {
-  return compactSettingsText(value)
-    .toLocaleLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[’‘`´]/g, "'")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function codexPpControlLabel(el: HTMLElement): string {
-  return normalizeCodexPpSettingsLabel(
-    el.getAttribute("aria-label") ||
-      el.getAttribute("title") ||
-      el.textContent ||
-      "",
-  );
-}
-
-function codexPpSettingsLabelsFrom(root: ParentNode): string[] {
-  const controls = Array.from(
-    root.querySelectorAll<HTMLElement>("button,a,[role='button'],[role='link']"),
-  );
-
-  return [
-    ...new Set(
-      controls
-        .map(codexPpControlLabel)
-        .filter(Boolean),
-    ),
-  ];
-}
-
-function codexPpSettingsLabelScore(labels: string[]): { core: number; total: number } {
-  const core = new Set<string>();
-  const total = new Set<string>();
-
-  for (const label of labels) {
-    for (const marker of CODEXPP_CORE_SETTINGS_LABELS) {
-      if (codexPpLabelMatchesMarker(label, marker)) core.add(marker);
-    }
-
-    for (const marker of CODEXPP_EXTENDED_SETTINGS_LABELS) {
-      if (codexPpLabelMatchesMarker(label, marker)) total.add(marker);
-    }
-  }
-
-  return { core: core.size, total: total.size };
-}
-
-function codexPpLabelMatchesMarker(label: string, marker: string): boolean {
-  return label === marker || label.includes(marker);
-}
-
-function codexPpMarkerCount(labels: string[], markers: string[]): number {
-  const matched = new Set<string>();
-  for (const label of labels) {
-    for (const marker of markers) {
-      if (codexPpLabelMatchesMarker(label, marker)) matched.add(marker);
-    }
-  }
-  return matched.size;
-}
-
-function hasCodexPpSettingsOnlySignal(labels: string[]): boolean {
-  return codexPpMarkerCount(labels, CODEXPP_SETTINGS_ONLY_LABELS) > 0;
-}
-
-function hasMainAppSidebarSignals(labels: string[]): boolean {
-  return codexPpMarkerCount(labels, CODEXPP_MAIN_APP_NAV_LABELS) >= 2;
-}
-
-function isCodexPpSettingsLabelSet(labels: string[]): boolean {
-  const score = codexPpSettingsLabelScore(labels);
-  return score.core >= 2 && score.total >= 3;
 }
 
 function codexPpVisibleBox(el: HTMLElement): DOMRect | null {
@@ -703,7 +515,7 @@ function setSettingsSurfaceVisible(visible: boolean, reason: string): void {
 function syncPagesGroup(): void {
   const outer = state.sidebarRoot;
   if (!outer) return;
-  if (!isSettingsSidebarCandidate(outer, true)) {
+  if (!outer.isConnected || !outer.matches(SETTINGS_SIDEBAR_SELECTOR)) {
     state.sidebarRoot = null;
     state.pagesGroup = null;
     state.pagesGroupKey = null;
@@ -2735,56 +2547,15 @@ async function resolveIconUrl(
 
 // ─────────────────────────────────────────────────────── DOM heuristics ──
 
+function isSettingsSidebar(list: HTMLElement): boolean {
+  return hasSettingsNavMarker(list) && codexPpVisibleBox(list) !== null;
+}
+
 function findSidebarItemsGroup(): HTMLElement | null {
-  // Native Settings provides a navigation landmark and a dedicated scroll
-  // container. Keep all injected sections inside it, alongside native groups.
-  const lists = document.querySelectorAll<HTMLElement>(
-    "nav.sidebar-navigation .overflow-y-auto",
-  );
-  for (const list of Array.from(lists)) {
-    if (isSettingsSidebarCandidate(list, true)) return list;
-  }
-  return null;
-}
-
-const FORBIDDEN_SETTINGS_SIDEBAR_SELECTOR = [
-  "[data-composer-overlay-floating-ui='true']",
-  "[data-codexpp-slash-menu='true']",
-  "[data-codexpp-overlay-noise='true']",
-  ".composer-home-top-menu",
-  ".vertical-scroll-fade-mask",
-  "[class*='[container-name:home-main-content]']",
-].join(",");
-
-function isForbiddenSettingsSidebarSurface(node: Element | null): boolean {
-  if (!node) return false;
-  const el = node instanceof HTMLElement ? node : node.parentElement;
-  if (!el) return false;
-  if (el.closest(FORBIDDEN_SETTINGS_SIDEBAR_SELECTOR)) return true;
-  if (el.querySelector("[data-list-navigation-item='true'], [cmdk-item]")) return true;
-  return false;
-}
-
-function isSettingsSidebarCandidate(el: HTMLElement, allowKnownRoot = false): boolean {
-  const rect = codexPpVisibleBox(el);
-  if (!rect) return false;
-
-  // Current Codex Settings sidebar: left column, not the main content panel.
-  if (rect.width < 120 || rect.width > 620) return false;
-  if (rect.height < 80) return false;
-  if (rect.left > window.innerWidth * 0.65) return false;
-
-  const labels = codexPpSettingsLabelsFrom(el);
-  if (hasMainAppSidebarSignals(labels) && !hasCodexPpSettingsOnlySignal(labels)) {
-    return false;
-  }
-
-  if (isCodexPpSettingsLabelSet(labels)) return true;
-
-  // Settings search can temporarily filter out nearly all native nav labels.
-  // Keep a previously validated, still-visible sidebar stable during that
-  // transient state instead of removing and reinjecting our groups.
-  return allowKnownRoot && state.sidebarRoot === el && el.isConnected;
+  // Native Settings exposes this marker on its scroll container, including
+  // during search and in a collapsed or localized navigation rail.
+  const lists = document.querySelectorAll<HTMLElement>(SETTINGS_SIDEBAR_SELECTOR);
+  return Array.from(lists).find(isSettingsSidebar) ?? null;
 }
 
 function removeMisplacedSettingsGroups(): void {
@@ -2799,16 +2570,7 @@ function removeMisplacedSettingsGroups(): void {
 }
 
 function isCodexPpInjectedSettingsGroupPlacementValid(group: HTMLElement): boolean {
-  if (isForbiddenSettingsSidebarSurface(group)) return false;
-
-  let node = group.parentElement;
-  for (let depth = 0; node && depth < 4; depth++) {
-    if (isForbiddenSettingsSidebarSurface(node)) return false;
-    if (isSettingsSidebarCandidate(node, true)) return true;
-    node = node.parentElement;
-  }
-
-  return false;
+  return group.parentElement?.matches(SETTINGS_SIDEBAR_SELECTOR) === true;
 }
 
 function resetCodexPpInjectedSettingsGroupState(group: HTMLElement): void {

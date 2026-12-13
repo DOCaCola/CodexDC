@@ -14,11 +14,8 @@ test("settings injector coalesces mutation observer work", () => {
   assert.match(source, /state\.injectionFrame = requestAnimationFrame\(/);
 });
 
-test("settings injector preserves a validated sidebar during search filtering", () => {
-  assert.match(
-    source,
-    /return allowKnownRoot && state\.sidebarRoot === el && el\.isConnected;/,
-  );
-  assert.match(source, /isSettingsSidebarCandidate\(node, true\)/);
-  assert.match(source, /isSettingsSidebarCandidate\(outer, true\)/);
+test("settings injector uses the same native marker for insertion and placement", () => {
+  assert.match(source, /querySelectorAll<HTMLElement>\(SETTINGS_SIDEBAR_SELECTOR\)/);
+  assert.match(source, /group\.parentElement\?\.matches\(SETTINGS_SIDEBAR_SELECTOR\)/);
+  assert.match(source, /outer\.matches\(SETTINGS_SIDEBAR_SELECTOR\)/);
 });

@@ -8,7 +8,7 @@ import { extname, isAbsolute, join, relative } from "node:path";
 import { pipeline, Readable } from "node:stream";
 import { createGzip } from "node:zlib";
 import { MessageChannelMain, type MessagePortMain } from "electron";
-import { patchRendererScript } from "../activity-image-previews";
+import { patchRendererScript } from "../renderer-scripts";
 import { LoginThrottle, SessionStore, sessionCookie, sessionToken, verifyPassword, type PasswordHash } from "./auth";
 import { HostWindow, type HostWindowManager } from "./host-window";
 import { BOOT_ELEMENT_ID, WEB_ACCESS_PATHS, type BrowserBoot, type BrowserMessage, type ServerMessage } from "./protocol";

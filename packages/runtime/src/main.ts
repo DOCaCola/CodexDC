@@ -73,7 +73,7 @@ import {
   type FileManagerRevealHandler,
 } from "./windows-file-reveal";
 import { nativeMenuScreenPoint, WindowsShellContextMenu } from "./windows-shell-context-menu";
-import { installActivityImagePreviews } from "./activity-image-previews";
+import { installRendererPatches } from "./renderer-scripts";
 
 const userRoot = process.env.CODEXDC_USER_ROOT;
 const runtimeDir = process.env.CODEXDC_RUNTIME;
@@ -486,7 +486,7 @@ const nativeBridge = new NativeBridge(log, {
 });
 const owlViews = new Map<string, ManagedOwlView>();
 
-installActivityImagePreviews(protocol, (message) => log("warn", message));
+installRendererPatches(protocol, (message) => log("warn", message));
 
 if (process.platform === "win32") installWindowsFileReveal();
 

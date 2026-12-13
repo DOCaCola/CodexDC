@@ -5,8 +5,8 @@ const STYLE_ID = "codexdc-header-branding";
 // Product captions may be text or SVG wordmarks. Select one layout per trigger.
 // Decorate the caption without changing React content or the menu label.
 const CAPTION_SUFFIX = `
-[aria-haspopup="menu"][aria-label^="Switch mode, current mode:"]:has(svg[data-no-autosize]) span:has(> svg[data-no-autosize])::after,
-[aria-haspopup="menu"][aria-label^="Switch mode, current mode:"]:not(:has(svg[data-no-autosize])) span.truncate::after`;
+[data-codexdc-product-mode-trigger]:has(svg[data-no-autosize]) span:has(> svg[data-no-autosize])::after,
+[data-codexdc-product-mode-trigger]:not(:has(svg[data-no-autosize])) span.truncate::after`;
 
 const UAC_SHIELD = `data:image/svg+xml,${encodeURIComponent(`
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
