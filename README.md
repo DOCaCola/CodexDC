@@ -78,7 +78,8 @@ On Windows, direct launches also apply the saved CLI selection before Codex star
 The managed app opts out of Windows automatic application restart. When opening a
 shortcut, CodexDC checks the loaded runtime and actual backend of existing desktops.
 If an instance is unpatched, outdated, or cannot be verified, the launch console offers
-**Kill and start CodexDC** and **Cancel launch**. Cancel is the default. Killing interrupts
+**Kill and start CodexDC** and **Cancel launch**. Enter selects **Kill and start CodexDC**
+by default, and Esc cancels. Killing interrupts
 active work; CodexDC never assumes an unknown instance is idle. Terminal CLI sessions
 and shared CLI daemons are not launch targets.
 When the shortcut is run as administrator, this check also verifies the actual CLI
@@ -133,13 +134,14 @@ There are no scheduled tasks, LaunchAgents or background maintenance services.
 On Windows, the launcher compares OpenAI's release marker with the installed
 Microsoft Store package. The console offers a newer build only after the launcher
 finds verification metadata and confirms that a source serves the exact MSIX.
-After you accept, it tests download speeds and displays progress for the selected source.
+The console selects **Download and install** by default. After you accept, it tests
+download speeds and displays progress for the selected source.
 The launcher verifies the package against Microsoft's SHA-256. A standard
 launch requests administrator approval through UAC for installation under the
 same Windows account. Declining or cancelling opens the installed version.
 If Windows reports that Codex is in use, the console asks before retrying
 with permission to close the official package's processes and temporarily
-stop its sandbox service.
+stop its sandbox service. **Close the official Codex processes and retry** is selected by default.
 After Windows registers the newer package, launch maintenance refreshes the
 managed copy. Startup update results are recorded in `log/launch.log`.
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -108,6 +108,31 @@ test("an install that does not register the package reports failure and continue
     deps.install = async () => true;
     await offerWindowsDesktopUpdate(state, deps, root);
     assert.equal(calls.at(-2), `notice:Windows has not registered Codex Desktop ${latest} for this user.`);
+  } finally { rmSync(root, { force: true, recursive: true }); }
+});
+
+test("startup clears abandoned downloads under the update lock even when already up to date", async () => {
+  const { root, deps } = fixture();
+  const abandoned = mkdtempSync(join(root, ".desktop-msix-"));
+  const empty = mkdtempSync(join(root, ".desktop-msix-"));
+  const elsewhere = join(root, "other-downloads");
+  const unrelated = join(root, ".desktop-msix-not-staging");
+  const link = join(root, ".desktop-msix-Link01");
+  try {
+    mkdirSync(elsewhere);
+    mkdirSync(unrelated);
+    symlinkSync(elsewhere, link, process.platform === "win32" ? "junction" : "dir");
+    for (const dir of [abandoned, elsewhere, unrelated]) writeFileSync(join(dir, "ChatGPT.msix"), "old");
+    deps.acquire = async () => {
+      assert.ok(existsSync(abandoned));
+      return async () => {};
+    };
+    deps.latest = async () => "26.1201.5006.0";
+    await offerWindowsDesktopUpdate(state, deps, root);
+    assert.ok(!existsSync(abandoned));
+    assert.ok(!existsSync(empty));
+    assert.ok(existsSync(join(link, "ChatGPT.msix")));
+    assert.ok(existsSync(join(unrelated, "ChatGPT.msix")));
   } finally { rmSync(root, { force: true, recursive: true }); }
 });
 

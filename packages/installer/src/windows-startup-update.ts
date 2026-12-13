@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { join, win32 } from "node:path";
 import { createInterface } from "node:readline";
@@ -17,6 +17,7 @@ import { codexStoreFamily, resolveWindowsStoreRelease, windowsStoreBuild, type W
 
 const exec = promisify(execFile);
 const installScript = fileURLToPath(new URL("../assets/windows-install-msix.ps1", import.meta.url));
+const msixFile = "ChatGPT.msix";
 const encode = (script: string) => Buffer.from(script, "utf16le").toString("base64");
 const psString = (value: string) => `([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${encode(value)}')))`;
 const shell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
@@ -185,6 +186,20 @@ const services = {
   log: logWindowsLaunch,
 };
 
+function removeAbandonedMsixDownloads(root: string, log: (message: string) => void): void {
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !/^\.desktop-msix-[A-Za-z0-9]{6}$/.test(entry.name)) continue;
+    const directory = join(root, entry.name);
+    try {
+      rmSync(join(directory, msixFile), { force: true });
+      rmdirSync(directory);
+      log(`Removed abandoned MSIX staging directory ${entry.name}`);
+    } catch (error) {
+      log(`Could not clean up MSIX staging directory ${entry.name}: ${String(error)}`);
+    }
+  }
+}
+
 /** Update the official package before normal launch maintenance selects the managed mirror. */
 export async function offerWindowsDesktopUpdate(state: InstallerState, deps = services, root?: string): Promise<string | undefined> {
   const match = /^OpenAI\.Codex_(\d+(?:\.\d+){3})_(x64|arm64)__2p2nqsd0c76g0$/i.exec(
@@ -198,6 +213,7 @@ export async function offerWindowsDesktopUpdate(state: InstallerState, deps = se
   let work: string | undefined;
   let installedSource: string | undefined;
   try {
+    removeAbandonedMsixDownloads(userRoot, deps.log);
     const installed = deps.installed();
     if (!installed) return;
     if (compareStoreVersions(installed.version, match[1]!) > 0) {
@@ -216,7 +232,7 @@ export async function offerWindowsDesktopUpdate(state: InstallerState, deps = se
     if (!accepted) return installedSource;
     if (deps.isRunning(state.appRoot)) throw new Error("CodexDC is already open.");
     work = mkdtempSync(join(userRoot, ".desktop-msix-"));
-    const file = join(work, "ChatGPT.msix");
+    const file = join(work, msixFile);
     await deps.download({ ...release, sources }, file, message => {
       console.log(message);
       deps.log(message);

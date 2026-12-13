@@ -28,7 +28,7 @@ public static class CodexLauncherPipe {
 }
 
 function Send-CodexLauncherMessage([string]$Type, [string]$Message) {
-    $writer.WriteLine((@{ type = $Type; message = $Message } | ConvertTo-Json -Compress))
+    $launcherWriter.WriteLine((@{ type = $Type; message = $Message } | ConvertTo-Json -Compress))
 }
 
 function Get-InstalledCodexPackage {
@@ -47,7 +47,7 @@ function Test-PackageInUse($Record) {
 
 function Confirm-CodexDeploymentRetry {
     Send-CodexLauncherMessage 'in-use' ''
-    return $reader.ReadLine() -ceq 'retry'
+    return $launcherReader.ReadLine() -ceq 'retry'
 }
 
 function Install-CodexPackage([string]$Path, [version]$Version) {
@@ -84,7 +84,7 @@ function Install-CodexPackage([string]$Path, [version]$Version) {
             try { Start-Service -Name $serviceName }
             catch {
                 Send-CodexLauncherMessage 'warning' "Windows could not restart the Codex sandbox service. $($_.Exception.Message)"
-                $null = $reader.ReadLine()
+                $null = $launcherReader.ReadLine()
             }
         }
     }
@@ -97,9 +97,9 @@ try {
     $pipe.Connect(5000)
     Assert-CodexLauncherPipe $pipe $LauncherPid
     $encoding = [Text.UTF8Encoding]::new($false)
-    $reader = [IO.StreamReader]::new($pipe, $encoding)
-    $writer = [IO.StreamWriter]::new($pipe, $encoding)
-    $writer.AutoFlush = $true
+    $launcherReader = [IO.StreamReader]::new($pipe, $encoding)
+    $launcherWriter = [IO.StreamWriter]::new($pipe, $encoding)
+    $launcherWriter.AutoFlush = $true
     Send-CodexLauncherMessage 'hello' $LauncherNonce
 
     $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -122,9 +122,9 @@ try {
         $zip = [IO.Compression.ZipArchive]::new($stream, 'Read', $true)
         try {
             $manifest = $zip.GetEntry('AppxManifest.xml')
-            $reader = [IO.StreamReader]::new($manifest.Open())
-            try { $identity = ([xml]$reader.ReadToEnd()).Package.Identity }
-            finally { $reader.Dispose() }
+            $manifestReader = [IO.StreamReader]::new($manifest.Open())
+            try { $identity = ([xml]$manifestReader.ReadToEnd()).Package.Identity }
+            finally { $manifestReader.Dispose() }
         } finally { $zip.Dispose() }
         if ($identity.Name -cne 'OpenAI.Codex' -or
             $identity.Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B' -or
@@ -138,7 +138,7 @@ try {
     } finally { $stream.Dispose() }
     exit 0
 } catch {
-    if ($writer) { Send-CodexLauncherMessage 'error' $_.Exception.Message }
+    if ($launcherWriter) { Send-CodexLauncherMessage 'error' $_.Exception.Message }
     exit 1
 } finally {
     if ($pipe) { $pipe.Dispose() }
