@@ -1,5 +1,5 @@
 /**
- * Shows a Tweak Store button above the usage gauge in Codex's navigation rail
+ * Shows a Tweak Store button beside the usage gauge in Codex's sidebar footer
  * while installed tweaks have approved updates. Clicking it opens the Tweak
  * Store in Settings.
  */
@@ -7,10 +7,7 @@
 import { openTweakStore, tweakStore } from "./settings-injector";
 
 const REFRESH_INTERVAL_MS = 60 * 60 * 1000;
-// The rail's bottom column holds the usage gauge above the profile button.
-const PROFILE_BUTTON = '[aria-label="Open profile menu"]';
-// Button styling attributes the rail's buttons share.
-const STYLE_ATTRIBUTES = ["class", "data-color", "data-variant", "data-squircle", "data-uniform", "data-size", "data-icon-size"];
+const FOOTER_CONTROLS = "[data-codexdc-sidebar-footer-controls]";
 
 let button: HTMLButtonElement | null = null;
 let badge: HTMLSpanElement | null = null;
@@ -22,8 +19,10 @@ export function installRailStoreButton(): void {
   button = document.createElement("button");
   button.type = "button";
   button.dataset.codexppRailStore = "true";
-  button.style.position = "relative";
+  button.className = "relative inline-flex size-9 shrink-0 items-center justify-center rounded-full " +
+    "hover:bg-secondary-ghost-hover focus-visible:outline-2 focus-visible:outline-offset-2";
   button.style.color = "var(--color-text-info)";
+  button.innerHTML = storeIconSvg();
   button.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -35,6 +34,8 @@ export function installRailStoreButton(): void {
     "position:absolute;top:1px;inset-inline-end:1px;min-width:16px;height:16px;padding:0 4px;" +
     "border-radius:9999px;background:var(--color-background-info-solid);color:var(--color-text-info-solid);" +
     "font-size:10px;font-weight:600;line-height:16px;text-align:center;pointer-events:none;";
+  badge.setAttribute("aria-hidden", "true");
+  button.append(badge);
 
   tweakStore.subscribe((next) => {
     count = next ?? 0;
@@ -58,28 +59,19 @@ function scheduleSync(): void {
 
 function sync(): void {
   if (!button || !badge) return;
-  const profile = document.querySelector<HTMLElement>(PROFILE_BUTTON);
-  const column = profile?.closest<HTMLElement>(".flex-col");
-  if (count <= 0 || !profile || !column) {
+  const footer = document.querySelector<HTMLElement>(FOOTER_CONTROLS);
+  if (count <= 0 || !footer) {
     button.remove();
     return;
-  }
-  for (const name of STYLE_ATTRIBUTES) {
-    const value = profile.getAttribute(name);
-    if (value === null) button.removeAttribute(name);
-    else if (button.getAttribute(name) !== value) button.setAttribute(name, value);
   }
   const label = count === 1 ? "1 tweak update available" : count + " tweak updates available";
   if (button.getAttribute("aria-label") !== label) {
     button.setAttribute("aria-label", label);
     button.title = label + " · Open Tweak Store";
-    const inner = document.createElement("span");
-    inner.className = profile.firstElementChild?.className ?? "";
-    inner.innerHTML = storeIconSvg();
     badge.textContent = String(count);
-    button.replaceChildren(inner, badge);
   }
-  if (column.firstElementChild !== button) column.prepend(button);
+  // Stock renders Usage first in this group and any desktop update after it.
+  if (footer.firstElementChild !== button) footer.prepend(button);
 }
 
 function storeIconSvg(): string {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { markProductModeTrigger, patchRendererScript } from "../src/renderer-scripts";
+import { markProductModeTrigger, markSidebarFooterControls, patchRendererScript } from "../src/renderer-scripts";
 
 const productSwitch = [
   'let title=i.formatMessage({id:"sidebarElectron.productMode.trigger",defaultMessage:"Switch mode, current mode: {mode}"},{mode:a});',
@@ -20,4 +20,27 @@ test("renderer warns and preserves the script when the product switch is ambiguo
   const ambiguous = productSwitch + productSwitch;
   assert.equal(patchRendererScript("/assets/menu.js", ambiguous, warning => warnings.push(warning)), ambiguous);
   assert.deepEqual(warnings, ["Product mode trigger patch no longer matches /assets/menu.js"]);
+});
+
+const sidebarFooter = [
+  'let{alignTrailingWithRows:a,compact:c,leading:p,showProfileDivider:d,trailing:y}=e;',
+  'let row=(0,r.jsx)("div",{className:p,children:d});',
+  'let style=cn("flex items-center empty:hidden",c?"flex-col":"gap-1");',
+  'let controls=(0,r.jsx)("div",{className:style,children:y});',
+].join("");
+
+test("the sidebar footer hook marks only the horizontal group that contains Usage", () => {
+  const patched = markSidebarFooterControls(sidebarFooter);
+  assert.ok(patched);
+  assert.match(patched, /"data-codexdc-sidebar-footer-controls":a&&!c\?!0:void 0,className:style,children:y/);
+  assert.equal(patched.match(/data-codexdc-sidebar-footer-controls/g)?.length, 1);
+});
+
+test("the renderer preserves an ambiguous footer and still marks the product switch", () => {
+  const warnings: string[] = [];
+  const source = sidebarFooter + sidebarFooter + productSwitch;
+  const patched = patchRendererScript("/assets/sidebar.js", source, warning => warnings.push(warning));
+  assert.ok(patched.includes("data-codexdc-product-mode-trigger"));
+  assert.ok(patched.startsWith(sidebarFooter + sidebarFooter));
+  assert.deepEqual(warnings, ["Sidebar footer controls patch no longer matches /assets/sidebar.js"]);
 });
