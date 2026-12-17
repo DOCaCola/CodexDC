@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
@@ -23,6 +23,18 @@ test("MSIX deployment only closes target processes after consent and restores th
     if ($errors.Count -ne 0) { throw ($errors | Out-String) }
     $functions = $ast.FindAll({param($entry) $entry -is [System.Management.Automation.Language.FunctionDefinitionAst]}, $false)
     . ([scriptblock]::Create(($functions.Extent.Text -join [Environment]::NewLine)))
+
+    $stream = [IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes('package'))
+    try {
+        Assert-CodexPackageHash $stream '${createHash("sha256").update("package").digest("hex")}'
+        if ($stream.Position -ne 0) { throw 'The package must be rewound for manifest verification' }
+        try {
+            Assert-CodexPackageHash $stream '${createHash("sha256").update("changed").digest("hex")}'
+            throw 'A mismatched package was accepted'
+        } catch {
+            if ($_.Exception.Message -notlike '*SHA-256 from Microsoft*') { throw }
+        }
+    } finally { $stream.Dispose() }
 
     $global:deployments = [System.Collections.Generic.List[string]]::new()
     $mock = New-Module -Name Appx {
@@ -139,11 +151,14 @@ test("the launcher can approve an in-use retry after the MSIX manifest is read",
       function Import-Module($Name) {
         if ($Name -notlike '*\Appx.psd1') { throw 'Unexpected module import' }
       }
+      $algorithm = [Security.Cryptography.SHA256]::Create()
+      try { $digest = $algorithm.ComputeHash([IO.File]::ReadAllBytes($path)) }
+      finally { $algorithm.Dispose() }
       $arguments = @{
         PackagePath = $path
         PackageVersion = '26.1209.4107.0'
         Architecture = 'x64'
-        Sha256 = (Get-FileHash -LiteralPath $path).Hash
+        Sha256 = [BitConverter]::ToString($digest).Replace('-', '')
         ExpectedSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         LauncherPipe = $env:CODEXDC_TEST_MSIX_PIPE
         LauncherPid = ${process.pid}

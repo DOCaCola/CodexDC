@@ -50,6 +50,17 @@ function Confirm-CodexDeploymentRetry {
     return $launcherReader.ReadLine() -ceq 'retry'
 }
 
+function Assert-CodexPackageHash([IO.Stream]$Stream, [string]$Expected) {
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try {
+        $actual = [BitConverter]::ToString($algorithm.ComputeHash($Stream)).Replace('-', '')
+    } finally { $algorithm.Dispose() }
+    if ($actual -ine $Expected) {
+        throw 'The downloaded package does not match the SHA-256 from Microsoft.'
+    }
+    $Stream.Position = 0
+}
+
 function Install-CodexPackage([string]$Path, [version]$Version) {
     try {
         Appx\Add-AppxPackage -Path $Path
@@ -115,10 +126,7 @@ try {
     # Keep the verified file open without write or delete sharing through installation.
     $stream = [IO.File]::Open($PackagePath, 'Open', 'Read', 'Read')
     try {
-        if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ine $Sha256) {
-            throw 'The downloaded package does not match the SHA-256 from Microsoft.'
-        }
-        $stream.Position = 0
+        Assert-CodexPackageHash $stream $Sha256
         $zip = [IO.Compression.ZipArchive]::new($stream, 'Read', $true)
         try {
             $manifest = $zip.GetEntry('AppxManifest.xml')
