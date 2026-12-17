@@ -17,22 +17,24 @@ return(0,a.jsx)(gallery.BW,{srcs:p,conversationId:"thread",hostId:"local",alt:h,
 
 const gallery = `
 function ep(e){let{src:Z,conversationId:Y,imageLocation:X,chatGptConversationId:el,hostId:er,alt:eo,availableImageCount:ec,gallery:ew,onPreviewAvailabilityChange:eb}=e,e5=null,eX=null,f={kind:"worktree",path:Z,hostId:er,conversationId:Y};
-let e4=(0,R.a)(f,null==e5?void 0:eX?.dataUpdatedAt),e7=e4.dataUrl??e5,e8=!e4.isLoading&&null==e4.dataUrl&&null==e5,ta=!1,ti=!1,C=()=>{e8&&eb?.(!1)},k=[e8];
+let e4=R.a(f,null==e5?void 0:eX?.dataUpdatedAt),e7=e4.dataUrl??e5,e8=!e4.isLoading&&null==e4.dataUrl&&null==e5,ta=!1,ti=!1,C=()=>{e8&&eb?.(!1)},k=[e8];
 let tn=ta||ti||e8;if((0,u.useEffect)(C,k),tn){let e,t,n;return ew?.kind==="viewer"?null:{failed:Z}}return{display:e7}}
-const gallery={BW:function(e){let{srcs:n,...t}=e,A={...t,availableImageCount:n.length},g=e.selected??null,C=(index,src,available)=>availability.push([index,src,available]);
+const gallery={BW:function(e){let{srcs:n,viewedImages:v,conversationId:c,imageLocation:l,hostId:h,alt:b,imageSource:s,useImageDialog:d}=e;
+let count=n.length,A={conversationId:c,imageLocation:l,hostId:h,alt:b,imageSource:s,useImageDialog:d,availableImageCount:count},g=e.selected??null,C=(index,src,available)=>availability.push([index,src,available]);
 let N=function(e,t){let l=n[e],i=ep;return(0,a.jsx)(i,{...A,frame:t,src:l,gallery:{kind:"thumbnail",open:()=>{}},onPreviewAvailabilityChange:t=>C(e,l,t)},e+":"+l)};
 let m=n.map((e,t)=>N(t));
 let p=null!=g&&(0,a.jsx)(ep,{...A,src:g.src,onPreviewAvailabilityChange:e=>C(g.index,g.src,e),gallery:{kind:"viewer",close:()=>{}}});
 return[m,p]}};`;
 
 const query = `
-let x=(0,i.vU)(o.u,({isOpenFilePreview:e,objectId:t,thumbnailVersion:n,...a},{get:i})=>{let l={...a};if(null!=n)return{...(0,r.VP)(l,["sent-image-original",n]),gcTime:0};return(0,r.VP)(l)});
+let x=i.O(o.u,(e,{get:t})=>{let {thumbnailVersion,...l}=e;if(null!=e.thumbnailVersion)return{...r.V(l,["sent-image-original",e.thumbnailVersion]),gcTime:0};return r.V(l)});
 function v(e,t){let{data:F,isLoading:L}=(0,i._U)(x,{...e,thumbnailVersion:t});return{dataUrl:F?"data:image/png;base64,"+F.contentsBase64:null,isLoading:L}}`;
 
 const workspace = `
-const modules={bridge:(function(e,t,n){function watch(e){return e.watch(()=>{let p=e.rpc;return p.onRpcBroken(e),e})}n.d(t,{},{j:watch,t:function(e,t){let n=t?.distinguishPending}})})};
+const modules={bridge:(function(e,t,n){function watch(e){return e.watch(connect);function connect(){let p=e.rpc;return p.onRpcBroken(e),e}}n.d(t,{},{j:watch,t:function(e,t){let n=t?.distinguishPending}})})};
 function d(e,t=[]){return["workspace-file-binary",...t,e]}
-function h(e,t){return{queryKey:d(e,t),queryFn:({signal:t})=>read(e,t),staleTime:5e3}}let f=(0,i.vU)(o.u,e=>h(e));function m(e){return d(e,"open-file-preview")}n.d(r,{},{VP:h});
+const time={D:{FIVE_SECONDS:5000}};
+function h(e,t){var n;return{queryKey:d(e,t),...(n=e).environmentId==null?{queryFn:({signal:t})=>read(n,t)}:{queryFn:()=>read(n)},staleTime:time.D.FIVE_SECONDS}}let f=i.O(o.u,e=>h(e));function m(e){return d(e,"open-file-preview")}n.d(r,{},{V:h});
 const readError="Binary file reads are not supported by this host";`;
 
 type Element = { component: (props: object) => unknown; props: Record<string, unknown>; key?: string };
@@ -82,8 +84,8 @@ function loadRenderer(chunks: string[]) {
     n: loader,
     read: async ({ path }: Target) => ({ contentsBase64: files.get(path) }),
     i: {
-      A4: (_scope: unknown, _initial: unknown, mount: Atom["mount"]) => ({ mount }),
-      vU: (_scope: unknown, build: (params: object, options: object) => object) => (params: object) => build(params, { get }),
+      A: (_scope: unknown, _initial: unknown, mount: Atom["mount"]) => ({ mount }),
+      O: (_scope: unknown, build: (params: object, options: object) => object) => (params: object) => build(params, { get }),
       _U: (family: (params: object) => { queryKey: unknown[]; queryFn: (context: object) => Promise<unknown> }, params: object) => {
         const options = family(params);
         const key = JSON.stringify(options.queryKey);
