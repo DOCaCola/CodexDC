@@ -36,6 +36,24 @@ test("the sidebar footer hook marks only the horizontal group that contains Usag
   assert.equal(patched.match(/data-codexdc-sidebar-footer-controls/g)?.length, 1);
 });
 
+test("the Desktop footer without a compact mode marks the Usage group regardless of spacing", () => {
+  const source = [
+    'function footer(e){let{alignTrailingWithRows:u,leading:h,showProfileDivider:p,trailing:f}=e;',
+    'let a=cn("flex items-center gap-1 empty:hidden",{"pe-row-x":u});',
+    'return (0,r.jsx)("div",{className:a,children:f})}',
+    'function other(f){return (0,r.jsx)("div",{className:a,children:f})}',
+  ].join("");
+  const patched = patchRendererScript("/assets/sidebar.js", source, assert.fail);
+  assert.equal(patched, source.replace("className:a", '"data-codexdc-sidebar-footer-controls":u?!0:void 0,className:a'));
+});
+
+test("footer changes warn even when the previous class list is gone", () => {
+  const warnings: string[] = [];
+  const source = 'function footer(e){let{alignTrailingWithRows:u,leading:h,showProfileDivider:p,trailing:f}=e;return f}';
+  assert.equal(patchRendererScript("/sidebar.js", source, warning => warnings.push(warning)), source);
+  assert.deepEqual(warnings, ["Sidebar footer controls patch no longer matches /sidebar.js"]);
+});
+
 test("the renderer preserves an ambiguous footer and still marks the product switch", () => {
   const warnings: string[] = [];
   const source = sidebarFooter + sidebarFooter + productSwitch;

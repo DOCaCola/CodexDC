@@ -5,8 +5,7 @@ const RENDERER_SCHEME = "app";
 const RENDERER_ASSET_HOST = "-";
 const PRODUCT_MODE_MESSAGE = "sidebarElectron.productMode.trigger";
 const PRODUCT_MODE_LABEL = /(?<label>[$\w]+)=[$\w]+\.formatMessage\(\{id:"sidebarElectron\.productMode\.trigger",defaultMessage:"[^"]+"\},\{mode:[$\w]+\}\)/g;
-const SIDEBAR_FOOTER_CONTROLS = "flex items-center empty:hidden";
-const SIDEBAR_FOOTER_LAYOUT = /\{alignTrailingWithRows:(?<aligned>[$\w]+),compact:(?<compact>[$\w]+),leading:[$\w]+,showProfileDivider:[$\w]+,trailing:(?<trailing>[$\w]+)\}=[$\w]+/g;
+const SIDEBAR_FOOTER_LAYOUT = /\{alignTrailingWithRows:(?<aligned>[$\w]+),(?:compact:(?<compact>[$\w]+),)?leading:[$\w]+,showProfileDivider:[$\w]+,trailing:(?<trailing>[$\w]+)\}=[$\w]+/g;
 
 /** Give the native product switch a selector independent of its translated label. */
 export function markProductModeTrigger(source: string): string | null {
@@ -27,13 +26,15 @@ export function markSidebarFooterControls(source: string): string | null {
   if (!layout?.groups || duplicate) return null;
   const { aligned, compact, trailing } = layout.groups;
   const start = layout.index + layout[0].length;
-  const nearby = source.slice(start, start + 1800);
-  if (!nearby.includes(SIDEBAR_FOOTER_CONTROLS)) return null;
+  // Follow the trailing prop within the footer. Its spacing classes change
+  // independently of the Usage control, and other components reuse its locals.
+  const nearby = source.slice(start, start + 1800).split("}function ", 1)[0];
   const controls = /(?:\.jsx\)\("div",\{)(?=className:[$\w]+,children:(?<child>[$\w]+)\}\))/g;
   const [hit, duplicateControls] = Array.from(nearby.matchAll(controls)).filter(match => match.groups?.child === trailing);
   if (!hit || duplicateControls) return null;
   const offset = start + hit.index + hit[0].length;
-  const marker = `"data-codexdc-sidebar-footer-controls":${aligned}&&!${compact}?!0:void 0,`;
+  const horizontal = compact ? `${aligned}&&!${compact}` : aligned;
+  const marker = `"data-codexdc-sidebar-footer-controls":${horizontal}?!0:void 0,`;
   return source.slice(0, offset) + marker + source.slice(offset);
 }
 
@@ -49,7 +50,7 @@ export function patchRendererScript(pathname: string, source: string, logWarning
     if (branded === null) logWarning(`Product mode trigger patch no longer matches ${pathname}`);
     else patched = branded;
   }
-  if (source.includes(SIDEBAR_FOOTER_CONTROLS) && source.includes("alignTrailingWithRows:")) {
+  if (source.includes("alignTrailingWithRows:")) {
     const footer = markSidebarFooterControls(patched);
     if (footer === null) logWarning(`Sidebar footer controls patch no longer matches ${pathname}`);
     else patched = footer;
