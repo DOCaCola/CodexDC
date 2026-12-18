@@ -360,8 +360,9 @@ interface SettingsApi {
 
 Renderer-only. `settings` is undefined in main.
 
-Use `register` for compact controls nested under the tweak card. Use
-`registerPage` for a full sidebar page.
+Use `register` for tweak options. The Tweaks page shows an Options button on
+the tweak's row, and the button opens a dialog with every section the tweak
+registered. Use `registerPage` for a full sidebar page.
 
 ## `SettingsSection`
 
@@ -377,8 +378,10 @@ interface SettingsSection {
 `id` is scoped by tweak id at runtime. A local id of `quick` becomes
 `<tweak-id>:quick`.
 
-Runtime note: section cleanup return values are accepted by the type but current
-section rendering is simple. Clean up long-lived resources from tweak `stop()`.
+`render` runs each time the options dialog opens and again when the tweak
+reloads while the dialog is open. The function it returns runs before each
+re-render and when the dialog closes. When a tweak has more than one section,
+the dialog shows each `title` and `description` above its section.
 
 ## `SettingsPage`
 

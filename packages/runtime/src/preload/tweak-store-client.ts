@@ -15,6 +15,8 @@ export interface TweakStoreRegistryView {
 }
 
 export interface TweakStoreEntryView extends TweakStoreEntry {
+  /** True until the user first hovers or focuses this uninstalled entry in the Store. */
+  unseen: boolean;
   installed: {
     version: string;
     enabled: boolean;
@@ -48,11 +50,27 @@ export interface TweakStoreClient {
   load(force?: boolean): Promise<TweakStoreRegistryView>;
   /** Records a completed install until the next load confirms it. */
   markInstalled(id: string): void;
+  /** Records that the user has seen an entry until the next load confirms it. */
+  markSeen(id: string): void;
   subscribe(listener: StoreUpdateListener): () => void;
 }
 
 export function hasStoreUpdate(entry: TweakStoreEntryView): boolean {
   return entry.installed?.status === "update";
+}
+
+/** Whether the Store can install this entry's approved update over the local copy. */
+export function canUpdateFromStore(entry: TweakStoreEntryView): boolean {
+  return hasStoreUpdate(entry) &&
+    entry.installed?.source === "store" &&
+    entry.platform?.compatible !== false &&
+    entry.runtime?.compatible !== false;
+}
+
+/** Updates first, then entries the user has not seen, keeping catalog order otherwise. */
+export function orderStoreEntries(entries: readonly TweakStoreEntryView[]): TweakStoreEntryView[] {
+  const rank = (entry: TweakStoreEntryView) => (hasStoreUpdate(entry) ? 0 : entry.unseen ? 1 : 2);
+  return [...entries].sort((a, b) => rank(a) - rank(b));
 }
 
 export function createTweakStoreClient(fetchStore: () => Promise<unknown>): TweakStoreClient {
@@ -101,6 +119,10 @@ export function createTweakStoreClient(fetchStore: () => Promise<unknown>): Twea
       if (!entry?.installed) return;
       entry.installed = { ...entry.installed, version: entry.manifest.version, status: "current", replaces: [] };
       notify();
+    },
+    markSeen(id) {
+      const entry = store?.entries.find((candidate) => candidate.id === id);
+      if (entry) entry.unseen = false;
     },
     subscribe(listener) {
       listeners.add(listener);

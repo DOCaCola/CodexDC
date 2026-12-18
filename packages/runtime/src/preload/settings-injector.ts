@@ -34,8 +34,10 @@ import {
   type TweakStorePublishSubmission,
 } from "../tweak-store";
 import {
+  canUpdateFromStore,
   createTweakStoreClient,
   hasStoreUpdate,
+  orderStoreEntries,
   type TweakStoreEntryView,
   type TweakStoreRegistryView,
 } from "./tweak-store-client";
@@ -167,6 +169,15 @@ interface InjectorState {
   sidebarRestoreHandler: ((e: Event) => void) | null;
   settingsSurfaceVisible: boolean;
   settingsSurfaceHideTimer: ReturnType<typeof setTimeout> | null;
+  /** The open options dialog, re-rendered when its tweak's sections change. */
+  optionsDialog: TweakOptionsDialog | null;
+}
+
+interface TweakOptionsDialog {
+  tweakId: string;
+  dialog: HTMLDialogElement;
+  content: HTMLElement;
+  teardowns: (() => void)[];
 }
 
 const state: InjectorState = {
@@ -189,6 +200,7 @@ const state: InjectorState = {
   sidebarRestoreHandler: null,
   settingsSurfaceVisible: false,
   settingsSurfaceHideTimer: null,
+  optionsDialog: null,
 };
 
 function plog(msg: string, extra?: unknown): void {
@@ -268,16 +280,19 @@ export async function openTweakStore(): Promise<void> {
 export function registerSection(section: SettingsSection): SettingsHandle {
   state.sections.set(section.id, section);
   if (state.activePage?.kind === "tweaks") rerender();
+  renderOpenTweakOptions();
   return {
     unregister: () => {
       state.sections.delete(section.id);
       if (state.activePage?.kind === "tweaks") rerender();
+      renderOpenTweakOptions();
     },
   };
 }
 
 export function clearSections(): void {
   state.sections.clear();
+  renderOpenTweakOptions();
   // Drop registered pages too — they're owned by tweaks that just got
   // torn down by the host. Run any teardowns before forgetting them.
   for (const p of state.pages.values()) {
@@ -339,6 +354,8 @@ export function registerPage(
 /** Called by the tweak host after fetching the tweak list from main. */
 export function setListedTweaks(list: ListedTweak[]): void {
   state.listedTweaks = list;
+  const open = state.optionsDialog;
+  if (open && !list.some((t) => t.manifest.id === open.tweakId)) open.dialog.close();
   if (state.activePage?.kind === "tweaks") rerender();
 }
 
@@ -701,6 +718,8 @@ function activatePage(page: ActivePage): boolean {
   }
   state.activePage = page;
   plog("activate", { page });
+  // Update All results belong to the visit that started it.
+  if (updateAll.running === null) updateAll.messages = [];
 
   // Hide Codex's content children, show ours.
   for (const child of Array.from(content.children) as HTMLElement[]) {
@@ -1327,6 +1346,7 @@ function renderTweakStorePage(
   source.dataset.codexppStoreSource = "true";
   source.textContent = "Loading live registry";
 
+  const notice = storeNotice();
   const actions = document.createElement("div");
   actions.className = settingsActionsClass;
   const refreshBtn = storeIconButton(refreshIconSvg(), "Refresh tweak store", () => {
@@ -1335,6 +1355,7 @@ function renderTweakStorePage(
     renderTweakStoreGhostGrid(grid);
     refreshTweakStoreGrid(grid, source, refreshBtn);
   });
+  actions.appendChild(updateAllTweaksButton("page", () => refreshTweakStoreGrid(grid, source)));
   actions.appendChild(refreshBtn);
   actions.appendChild(storeToolbarButton("Publish Tweak", openPublishTweakDialog, "primary"));
   if (headerActions) {
@@ -1352,6 +1373,7 @@ function renderTweakStorePage(
     renderTweakStoreGhostGrid(grid);
   }
   section.appendChild(source);
+  section.appendChild(notice);
   section.appendChild(grid);
   sectionsWrap.appendChild(section);
   refreshTweakStoreGrid(grid, source, refreshBtn);
@@ -1396,9 +1418,7 @@ function renderTweakStoreGrid(grid: HTMLElement, source: HTMLElement): void {
     grid.appendChild(storeMessageCard("No tweaks yet", "Use Publish Tweak to submit the first one."));
     return;
   }
-  // Installed tweaks with updates come first; the shuffled Store order is kept otherwise.
-  const ordered = [...entries].sort((a, b) => Number(hasStoreUpdate(b)) - Number(hasStoreUpdate(a)));
-  for (const entry of ordered) grid.appendChild(tweakStoreCard(entry));
+  for (const entry of orderStoreEntries(entries)) grid.appendChild(tweakStoreCard(entry));
 }
 
 function parseStoreDataset(grid: HTMLElement): TweakStoreRegistryView | null {
@@ -1414,7 +1434,7 @@ function parseStoreDataset(grid: HTMLElement): TweakStoreRegistryView | null {
 function tweakStoreCard(entry: TweakStoreEntryView): HTMLElement {
   const installed = entry.installed;
   const hasUpdate = hasStoreUpdate(entry);
-  const shell = tweakStoreCardShell(hasUpdate);
+  const shell = tweakStoreCardShell(hasUpdate || entry.unseen);
   const { card, left, stack, versions, actions } = shell;
 
   left.insertBefore(storeAvatar(entry), stack);
@@ -1427,6 +1447,10 @@ function tweakStoreCard(entry: TweakStoreEntryView): HTMLElement {
   title.textContent = entry.manifest.name;
   heading.appendChild(title);
   if (hasUpdate) heading.appendChild(storeUpdateBadge());
+  if (entry.unseen) {
+    heading.appendChild(storeNewBadge());
+    settleNewHighlightAfterFirstLook(card, entry.id);
+  }
   titleRow.appendChild(heading);
   titleRow.appendChild(verifiedSafeBadge());
   stack.appendChild(titleRow);
@@ -1475,7 +1499,7 @@ function tweakStoreCard(entry: TweakStoreEntryView): HTMLElement {
         .then(() => {
           showStoreCardMessage(card, `${entry.manifest.name} installed.`);
           showStoreButtonInstalled(button);
-          card.className = tweakStoreCardClass(false);
+          setStoreCardHighlight(card, false);
           card.querySelector("[data-codexpp-store-update-label]")?.remove();
           versions.replaceChildren(tweakStoreVersionBadge(entry, entry.manifest.version));
           tweakStore.markInstalled(entry.id);
@@ -1564,12 +1588,43 @@ function showStoreCardMessage(card: HTMLElement, message: string): void {
   else card.appendChild(notice);
 }
 
-function tweakStoreCardClass(hasUpdate: boolean): string {
-  const tone = hasUpdate ? "border-blue bg-info-surface" : "border-default bg-surface-card";
-  return `${tone} flex flex-col gap-4 rounded-2xl border p-4`;
+const storeCardHighlightClasses = ["border-blue", "bg-info-surface"];
+const storeCardDefaultClasses = ["border-default", "bg-surface-card"];
+
+function setStoreCardHighlight(card: HTMLElement, highlighted: boolean): void {
+  card.classList.remove(...(highlighted ? storeCardDefaultClasses : storeCardHighlightClasses));
+  card.classList.add(...(highlighted ? storeCardHighlightClasses : storeCardDefaultClasses));
 }
 
-function tweakStoreCardShell(hasUpdate: boolean): {
+/**
+ * Records the entry as seen the first time the pointer or keyboard focus
+ * reaches its card, and drops the highlight once the user moves on.
+ */
+function settleNewHighlightAfterFirstLook(card: HTMLElement, id: string): void {
+  const markSeen = () => {
+    card.removeEventListener("pointerenter", markSeen);
+    card.removeEventListener("focusin", markSeen);
+    tweakStore.markSeen(id);
+    void ipcRenderer
+      .invoke("codexpp:mark-store-tweak-seen", id)
+      .catch((e) => plog("mark store tweak seen failed", { id, err: String(e) }));
+    card.addEventListener("pointerleave", settle);
+    card.addEventListener("focusout", settleOnFocusOut);
+  };
+  const settle = () => {
+    card.removeEventListener("pointerleave", settle);
+    card.removeEventListener("focusout", settleOnFocusOut);
+    setStoreCardHighlight(card, false);
+    card.querySelector("[data-codexpp-store-new-label]")?.remove();
+  };
+  const settleOnFocusOut = (event: FocusEvent) => {
+    if (!card.contains(event.relatedTarget as Node | null) && !card.matches(":hover")) settle();
+  };
+  card.addEventListener("pointerenter", markSeen);
+  card.addEventListener("focusin", markSeen);
+}
+
+function tweakStoreCardShell(highlighted: boolean): {
   card: HTMLElement;
   left: HTMLElement;
   stack: HTMLElement;
@@ -1577,7 +1632,8 @@ function tweakStoreCardShell(hasUpdate: boolean): {
   actions: HTMLElement;
 } {
   const card = document.createElement("div");
-  card.className = tweakStoreCardClass(hasUpdate);
+  card.className = "flex flex-col gap-4 rounded-2xl border p-4";
+  setStoreCardHighlight(card, highlighted);
 
   const left = document.createElement("div");
   left.className = "flex min-w-0 flex-1 items-start gap-3";
@@ -1874,6 +1930,119 @@ function storeUpdateBadge(): HTMLElement {
   return badge;
 }
 
+function storeNewBadge(): HTMLElement {
+  const badge = document.createElement("span");
+  badge.dataset.codexppStoreNewLabel = "true";
+  badge.className = "inline-flex shrink-0 items-center rounded-md bg-info-soft px-2 py-0.5 text-xs font-medium text-info";
+  badge.textContent = "New";
+  return badge;
+}
+
+/** Store-wide Update All progress and its latest results, shared by every page that shows them. */
+const updateAll: {
+  running: number | null;
+  messages: { title: string; description?: string }[];
+  listeners: Set<() => void>;
+} = { running: null, messages: [], listeners: new Set() };
+
+function emitUpdateAll(): void {
+  for (const listener of updateAll.listeners) listener();
+}
+
+/** Re-renders `el` when Update All or the Store catalog changes, until `el` leaves the page. */
+function renderWithUpdateAll(el: HTMLElement, render: () => void): void {
+  const listener = () => {
+    if (el.isConnected) {
+      render();
+      return;
+    }
+    updateAll.listeners.delete(listener);
+    unsubscribe();
+  };
+  updateAll.listeners.add(listener);
+  const unsubscribe = tweakStore.subscribe(listener);
+  render();
+}
+
+function pendingStoreUpdates(): TweakStoreEntryView[] {
+  return tweakStore.current()?.entries.filter(canUpdateFromStore) ?? [];
+}
+
+interface StoreUpdateAllResult {
+  updated: string[];
+  failed: { id: string; name: string; error: string }[];
+}
+
+/**
+ * Installs every approved update for tweaks the Store owns. Development links
+ * and manual installs keep their own update paths.
+ */
+function runUpdateAll(onDone: () => void): void {
+  const entries = pendingStoreUpdates();
+  updateAll.running = entries.length;
+  updateAll.messages = [];
+  emitUpdateAll();
+  const names = new Map(entries.map((entry) => [entry.id, entry.manifest.name]));
+  void (ipcRenderer.invoke("codexpp:update-store-tweaks") as Promise<StoreUpdateAllResult>)
+    .then((result) => {
+      for (const id of result.updated) tweakStore.markInstalled(id);
+      if (result.updated.length > 0) {
+        updateAll.messages.push({
+          title: `Updated ${result.updated.length} tweak${result.updated.length === 1 ? "" : "s"}`,
+          description: result.updated.map((id) => names.get(id) ?? id).join(", "),
+        });
+      }
+      for (const failure of result.failed) {
+        updateAll.messages.push({ title: `Could not update ${failure.name}`, description: failure.error });
+      }
+      if (result.updated.length === 0 && result.failed.length === 0) {
+        updateAll.messages.push({ title: "Tweaks are up to date" });
+      }
+    })
+    .catch((e) => {
+      updateAll.messages.push({ title: "Could not update tweaks", description: String((e as Error).message ?? e) });
+    })
+    .finally(() => {
+      updateAll.running = null;
+      emitUpdateAll();
+      onDone();
+    });
+}
+
+/** Results of the latest Update All. Empty until it runs. */
+function storeNotice(): HTMLElement {
+  const notice = document.createElement("div");
+  notice.dataset.codexppStoreNotice = "true";
+  notice.setAttribute("role", "status");
+  notice.className = "flex flex-col gap-2 empty:hidden";
+  renderWithUpdateAll(notice, () => {
+    notice.replaceChildren(...updateAll.messages.map((m) => storeMessageCard(m.title, m.description)));
+  });
+  return notice;
+}
+
+/** Shown while the loaded catalog has Store updates to install, or while they install. */
+function updateAllTweaksButton(size: "page" | "toolbar", onDone: () => void): HTMLButtonElement {
+  const button = stockButton("Update All", () => runUpdateAll(onDone), "secondary", size);
+  button.dataset.codexppUpdateAll = "true";
+  renderWithUpdateAll(button, () => {
+    const running = updateAll.running;
+    const count = running ?? pendingStoreUpdates().length;
+    const visible = count > 0;
+    button.hidden = !visible;
+    button.style.display = visible ? "" : "none";
+    if (running !== null) {
+      showStoreButtonLoading(button, "Updating");
+      return;
+    }
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+    button.textContent = count > 1 ? `Update All (${count})` : "Update All";
+    button.title = `Install approved Store updates for ${count} tweak${count === 1 ? "" : "s"}`;
+  });
+  return button;
+}
+
 function storeStatusPill(label: string): HTMLElement {
   const status = document.createElement("span");
   status.className = "inline-flex items-center whitespace-nowrap text-sm text-secondary";
@@ -1900,7 +2069,6 @@ function storeInstallButtonClass(): string {
 }
 
 function showStoreButtonLoading(button: HTMLButtonElement, label: string): void {
-  button.className = storeInstallButtonClass();
   button.disabled = true;
   button.setAttribute("aria-busy", "true");
   button.innerHTML =
@@ -1979,8 +2147,13 @@ function renderTweaksPage(sectionsWrap: HTMLElement): void {
 
   const trailing = document.createElement("div");
   trailing.className = "flex items-center gap-2";
+  const notice = storeNotice();
+  trailing.appendChild(updateAllTweaksButton("toolbar", () => {
+    void tweakStore.load(true).catch((e) => plog("tweak store refresh failed", String(e)));
+  }));
   trailing.appendChild(reloadBtn);
   trailing.appendChild(openBtn);
+  warmTweakStore();
 
   if (state.listedTweaks.length === 0) {
     const section = document.createElement("section");
@@ -1998,14 +2171,6 @@ function renderTweaksPage(sectionsWrap: HTMLElement): void {
     return;
   }
 
-  // Group registered SettingsSections by tweak id (prefix split at ":").
-  const sectionsByTweak = new Map<string, SettingsSection[]>();
-  for (const s of state.sections.values()) {
-    const tweakId = s.id.split(":")[0];
-    if (!sectionsByTweak.has(tweakId)) sectionsByTweak.set(tweakId, []);
-    sectionsByTweak.get(tweakId)!.push(s);
-  }
-
   const pagesByTweak = new Map<string, RegisteredPage[]>();
   for (const p of state.pages.values()) {
     if (!pagesByTweak.has(p.tweakId)) pagesByTweak.set(p.tweakId, []);
@@ -2015,13 +2180,14 @@ function renderTweaksPage(sectionsWrap: HTMLElement): void {
   const wrap = document.createElement("section");
   wrap.className = "flex flex-col gap-2";
   wrap.appendChild(sectionTitle("Installed Tweaks", trailing));
+  wrap.appendChild(notice);
 
   const card = roundedCard();
   for (const t of state.listedTweaks) {
     card.appendChild(
       tweakRow(
         t,
-        sectionsByTweak.get(t.manifest.id) ?? [],
+        tweakSections(t.manifest.id).length > 0,
         pagesByTweak.get(t.manifest.id) ?? [],
       ),
     );
@@ -2032,20 +2198,14 @@ function renderTweaksPage(sectionsWrap: HTMLElement): void {
 
 function tweakRow(
   t: ListedTweak,
-  sections: SettingsSection[],
+  hasOptions: boolean,
   pages: RegisteredPage[],
 ): HTMLElement {
   const m = t.manifest;
 
-  // Outer cell wraps the header row + (optional) nested sections so the
-  // parent card's divider stays between *tweaks*, not between header and
-  // body of the same tweak.
-  const cell = document.createElement("div");
-  cell.className = "flex flex-col";
-  if (!t.enabled) cell.style.opacity = "0.7";
-
   const header = document.createElement("div");
   header.className = settingsRowClass + " max-sm:flex-col max-sm:items-stretch";
+  if (!t.enabled) header.style.opacity = "0.7";
 
   const left = document.createElement("div");
   left.className = "flex min-w-0 flex-1 items-start gap-3";
@@ -2168,6 +2328,12 @@ function tweakRow(
   // ── Toggle ────────────────────────────────────────────────────────────
   const right = document.createElement("div");
   right.className = settingsActionsClass;
+  if (t.enabled && hasOptions) {
+    const optionsBtn = compactButton("Options", () => openTweakOptionsDialog(t));
+    optionsBtn.setAttribute("aria-haspopup", "dialog");
+    optionsBtn.title = `Change ${m.name} options`;
+    right.appendChild(optionsBtn);
+  }
   if (t.enabled && pages.length > 0) {
     const configureBtn = compactButton("Configure", () => {
       activatePage({ kind: "registered", id: pages[0]!.id });
@@ -2191,29 +2357,90 @@ function tweakRow(
     }, `Enable ${m.name}`),
   );
   header.appendChild(right);
+  return header;
+}
 
-  cell.appendChild(header);
+/** Settings sections a tweak registered. Tweak-host ids are `<tweakId>:<sectionId>`. */
+function tweakSections(tweakId: string): SettingsSection[] {
+  return [...state.sections.values()].filter((s) => s.id.split(":")[0] === tweakId);
+}
 
-  // If the tweak is enabled and registered settings sections, render those
-  // bodies as nested rows beneath the header inside the same cell.
-  if (t.enabled && sections.length > 0) {
-    const nested = document.createElement("div");
-    nested.className =
-      "flex flex-col divide-y-[0.5px] divide-border border-t-[0.5px] border-default";
-    for (const s of sections) {
-      const body = document.createElement("div");
-      body.className = "px-4 py-3";
-      try {
-        s.render(body);
-      } catch (e) {
-        body.textContent = `Error rendering tweak section: ${(e as Error).message}`;
-      }
-      nested.appendChild(body);
-    }
-    cell.appendChild(nested);
+function openTweakOptionsDialog(tweak: ListedTweak): void {
+  const tweakId = tweak.manifest.id;
+  const { dialog, content } = settingsDialog(
+    "tweak-options",
+    `${tweak.manifest.name} Options`,
+    tweak.manifest.description,
+    "Done",
+  );
+  dialog.style.width = "min(680px, 92vw)";
+  content.classList.add("gap-4");
+  const options: TweakOptionsDialog = { tweakId, dialog, content, teardowns: [] };
+  state.optionsDialog = options;
+  dialog.addEventListener("close", () => {
+    teardownTweakOptions(options);
+    if (state.optionsDialog === options) state.optionsDialog = null;
+  });
+  renderTweakOptions(options);
+  dialog.showModal();
+}
+
+function renderOpenTweakOptions(): void {
+  if (state.optionsDialog) renderTweakOptions(state.optionsDialog);
+}
+
+/** Mounts each section of the tweak, tearing down the previous mount first (hot reload). */
+function renderTweakOptions(options: TweakOptionsDialog): void {
+  teardownTweakOptions(options);
+  options.content.replaceChildren();
+  const sections = tweakSections(options.tweakId);
+  if (sections.length === 0) {
+    const card = roundedCard();
+    card.appendChild(rowSimple("Options unavailable", "This tweak has no options while it is disabled or reloading."));
+    options.content.appendChild(card);
+    return;
   }
+  for (const s of sections) {
+    const group = document.createElement("section");
+    group.className = "flex flex-col gap-2";
+    if (sections.length > 1) {
+      const heading = document.createElement("div");
+      heading.className = "flex flex-col gap-1";
+      const title = document.createElement("div");
+      title.className = settingsLabelClass;
+      title.textContent = s.title;
+      heading.appendChild(title);
+      if (s.description) {
+        const description = document.createElement("div");
+        description.className = settingsDescriptionClass;
+        description.textContent = s.description;
+        heading.appendChild(description);
+      }
+      group.appendChild(heading);
+    }
+    const card = roundedCard();
+    const body = document.createElement("div");
+    body.className = "px-4 py-3";
+    try {
+      const teardown = s.render(body);
+      if (typeof teardown === "function") options.teardowns.push(teardown);
+    } catch (e) {
+      body.textContent = `Error rendering tweak options: ${(e as Error).message}`;
+    }
+    card.appendChild(body);
+    group.appendChild(card);
+    options.content.appendChild(group);
+  }
+}
 
-  return cell;
+function teardownTweakOptions(options: TweakOptionsDialog): void {
+  for (const teardown of options.teardowns.splice(0)) {
+    try {
+      teardown();
+    } catch (e) {
+      plog("tweak options teardown failed", { id: options.tweakId, err: String(e) });
+    }
+  }
 }
 
 function renderAuthor(author: TweakManifest["author"]): HTMLElement | null {
@@ -2242,39 +2469,12 @@ function renderAuthor(author: TweakManifest["author"]): HTMLElement | null {
 }
 
 function openPublishTweakDialog(): void {
-  const existing = document.querySelector<HTMLElement>("[data-codexpp-publish-dialog]");
-  existing?.remove();
-
-  const dialog = document.createElement("dialog");
-  dialog.dataset.codexppPublishDialog = "true";
-  dialog.className =
-    "codexpp-publish-dialog m-auto w-130 max-w-[92vw] rounded-form-dialog border-0 bg-surface-elevated-secondary p-6 text-default shadow-form-dialog ring-[0.5px] ring-border";
-  dialog.setAttribute("aria-labelledby", "codexpp-publish-title");
-  dialog.setAttribute("aria-describedby", "codexpp-publish-description");
-  const backdrop = document.createElement("style");
-  backdrop.textContent = ".codexpp-publish-dialog::backdrop { background: var(--color-dialog-overlay); }";
-  dialog.appendChild(backdrop);
-  const content = document.createElement("div");
-  content.className = "flex flex-col gap-4";
-  dialog.appendChild(content);
-
-  const header = document.createElement("div");
-  header.className = "flex items-start justify-between gap-3";
-  const titleStack = document.createElement("div");
-  titleStack.className = "flex min-w-0 flex-col gap-1";
-  const title = document.createElement("div");
-  title.className = "text-base font-medium text-default";
-  title.id = "codexpp-publish-title";
-  title.textContent = "Publish Tweak";
-  const subtitle = document.createElement("div");
-  subtitle.className = "text-sm text-secondary";
-  subtitle.id = "codexpp-publish-description";
-  subtitle.textContent = "Submit a GitHub repo for admin review. Codex-DC records the exact commit admins must review and pin.";
-  titleStack.appendChild(title);
-  titleStack.appendChild(subtitle);
-  header.appendChild(titleStack);
-  header.appendChild(stockButton("Dismiss", () => dialog.close(), "ghost", "dialog"));
-  content.appendChild(header);
+  const { dialog, content } = settingsDialog(
+    "publish",
+    "Publish Tweak",
+    "Submit a GitHub repo for admin review. Codex-DC records the exact commit admins must review and pin.",
+  );
+  content.classList.add("gap-4");
 
   const repoInput = document.createElement("input");
   repoInput.type = "text";
@@ -2297,6 +2497,59 @@ function openPublishTweakDialog(): void {
   actions.appendChild(submit);
   content.appendChild(actions);
 
+  dialog.showModal();
+  repoInput.focus();
+}
+
+/**
+ * A modal in the desktop's form dialog style. The header stays in place and
+ * `content` scrolls when it outgrows the window. Closing removes the dialog.
+ */
+function settingsDialog(
+  kind: string,
+  titleText: string,
+  description?: string,
+  closeLabel = "Dismiss",
+): { dialog: HTMLDialogElement; content: HTMLElement } {
+  document.querySelector(`[data-codexpp-dialog="${kind}"]`)?.remove();
+
+  const dialog = document.createElement("dialog");
+  dialog.dataset.codexppDialog = kind;
+  dialog.className =
+    "codexpp-dialog m-auto w-130 max-w-[92vw] rounded-form-dialog border-0 bg-surface-elevated-secondary p-0 text-default shadow-form-dialog ring-[0.5px] ring-border";
+  const titleId = `codexpp-${kind}-dialog-title`;
+  dialog.setAttribute("aria-labelledby", titleId);
+  const style = document.createElement("style");
+  style.textContent =
+    ".codexpp-dialog::backdrop { background: var(--color-dialog-overlay); }" +
+    ".codexpp-dialog[open] { display: flex; flex-direction: column; max-height: min(85vh, 760px); }";
+  dialog.appendChild(style);
+
+  const header = document.createElement("div");
+  header.className = "flex shrink-0 items-start justify-between gap-3 px-6 pt-6 pb-4";
+  const titleStack = document.createElement("div");
+  titleStack.className = "flex min-w-0 flex-col gap-1";
+  const title = document.createElement("div");
+  title.className = "text-base font-medium text-default";
+  title.id = titleId;
+  title.textContent = titleText;
+  titleStack.appendChild(title);
+  if (description) {
+    const subtitle = document.createElement("div");
+    subtitle.className = "text-sm text-secondary";
+    subtitle.id = `codexpp-${kind}-dialog-description`;
+    subtitle.textContent = description;
+    titleStack.appendChild(subtitle);
+    dialog.setAttribute("aria-describedby", subtitle.id);
+  }
+  header.appendChild(titleStack);
+  header.appendChild(stockButton(closeLabel, () => dialog.close(), "ghost", "dialog"));
+  dialog.appendChild(header);
+
+  const content = document.createElement("div");
+  content.className = "flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-6";
+  dialog.appendChild(content);
+
   dialog.addEventListener("click", (event) => {
     if (event.target !== dialog) return;
     const bounds = dialog.getBoundingClientRect();
@@ -2305,8 +2558,7 @@ function openPublishTweakDialog(): void {
   });
   dialog.addEventListener("close", () => dialog.remove());
   document.body.appendChild(dialog);
-  dialog.showModal();
-  repoInput.focus();
+  return { dialog, content };
 }
 
 async function submitPublishTweak(

@@ -1,13 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createTweakStoreClient } from "../src/preload/tweak-store-client";
+import {
+  canUpdateFromStore,
+  createTweakStoreClient,
+  orderStoreEntries,
+  type TweakStoreEntryView,
+} from "../src/preload/tweak-store-client";
 
-function entry(id: string, status: "update" | "current" | null) {
+function entry(
+  id: string,
+  status: "update" | "current" | null,
+  overrides: { unseen?: boolean; source?: "store" | "development" | "manual"; compatible?: boolean } = {},
+) {
   return {
     id,
     manifest: { id, name: id, version: "2.0.0" },
-    installed: status === null ? null : { version: "1.0.0", enabled: true, source: "store", checkout: null, status, replaces: [] },
-  };
+    unseen: overrides.unseen ?? false,
+    platform: { current: "win32", supported: null, compatible: overrides.compatible ?? true, reason: null },
+    installed: status === null
+      ? null
+      : { version: "1.0.0", enabled: true, source: overrides.source ?? "store", checkout: null, status, replaces: [] },
+  } as unknown as TweakStoreEntryView;
 }
 
 function catalog(...entries: unknown[]) {
@@ -52,4 +65,32 @@ test("only the latest catalog request updates subscribers", async () => {
   await first;
   assert.equal(store.updateCount(), 0);
   assert.deepEqual(counts, [0]);
+});
+
+test("Update All only covers Store-owned installs that can take the approved update", () => {
+  assert.equal(canUpdateFromStore(entry("store", "update")), true);
+  assert.equal(canUpdateFromStore(entry("current", "current")), false);
+  assert.equal(canUpdateFromStore(entry("absent", null)), false);
+  assert.equal(canUpdateFromStore(entry("dev", "update", { source: "development" })), false);
+  assert.equal(canUpdateFromStore(entry("manual", "update", { source: "manual" })), false);
+  assert.equal(canUpdateFromStore(entry("locked", "update", { compatible: false })), false);
+});
+
+test("Store lists updates first, then unseen tweaks, in catalog order otherwise", () => {
+  const ordered = orderStoreEntries([
+    entry("a", null),
+    entry("b", null, { unseen: true }),
+    entry("c", "current"),
+    entry("d", "update"),
+    entry("e", null, { unseen: true }),
+    entry("f", "update"),
+  ]);
+  assert.deepEqual(ordered.map((e) => e.id), ["d", "f", "b", "e", "a", "c"]);
+});
+
+test("seen entries stay seen in the loaded catalog", async () => {
+  const store = createTweakStoreClient(async () => catalog(entry("a", null, { unseen: true })));
+  await store.load();
+  store.markSeen("a");
+  assert.equal(store.current()!.entries[0].unseen, false);
 });

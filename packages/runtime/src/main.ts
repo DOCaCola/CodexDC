@@ -63,6 +63,7 @@ import {
   type TweakStoreRegistry,
   type TweakStorePlatform,
 } from "./tweak-store";
+import { canUpdateFromStore, type TweakStoreEntryView } from "./preload/tweak-store-client";
 import { DEFAULT_WEB_ACCESS_PORT, WebAccessServer, type WebAccessSettings } from "./web-access/server";
 import { hashPassword, type PasswordHash } from "./web-access/auth";
 import type { HostWindowManager } from "./web-access/host-window";
@@ -168,6 +169,8 @@ interface PersistedState {
   tweaks?: Record<string, { enabled?: boolean }>;
   /** Cached GitHub release checks. Runtime never auto-installs updates. */
   tweakUpdateChecks?: Record<string, TweakUpdateCheck>;
+  /** Store entry ids the user has hovered, focused or installed at least once. */
+  tweakStoreSeen?: string[];
   webAccess?: {
     enabled?: boolean;
     port?: number;
@@ -796,55 +799,46 @@ ipcMain.handle("codexpp:open-settings", (event) => {
 ipcMain.handle("codexpp:get-tweak-store", async () => {
   const store = await fetchTweakStoreRegistry();
   const registry = store.registry;
-  const installed = new Map(tweakState.discovered.map((t) => [t.manifest.id, t]));
-  const entries = shuffleStoreEntries(registry.entries, randomInt);
+  const seen = new Set(readState().tweakStoreSeen ?? []);
   return {
     ...registry,
     sourceUrl: TWEAK_STORE_INDEX_URL,
     fetchedAt: store.fetchedAt,
-    entries: entries.map((entry) => {
-      // A Store install under an id this entry replaces counts as an older
-      // install of it until installing the entry retires the replaced tweak.
-      const replaced = replacedStoreTweaks(entry, tweakState.discovered);
-      const local = installed.get(entry.id) ?? replaced[0];
-      const platform = storeEntryPlatformCompatibility(entry);
-      const runtime = storeEntryRuntimeCompatibility(entry);
-      const source = local ? installedTweakSource(local.dir) : null;
-      const versionOrder = local ? compareVersions(entry.manifest.version, local.manifest.version) : 0;
-      return {
-        ...entry,
-        platform,
-        runtime,
-        installed: local && source
-          ? {
-              version: local.manifest.version,
-              enabled: isTweakEnabled(local.manifest.id),
-              source: source.kind,
-              checkout: source.kind === "development" ? source.checkout : null,
-              status: replaced.length > 0 || versionOrder > 0 ? "update" : versionOrder < 0 ? "ahead" : "current",
-              replaces: replaced.map((tweak) => ({ name: tweak.manifest.name, version: tweak.manifest.version })),
-            }
-          : null,
-      };
-    }),
+    entries: shuffleStoreEntries(registry.entries, randomInt).map((entry) => storeEntryView(entry, seen)),
   };
+});
+
+ipcMain.handle("codexpp:mark-store-tweak-seen", (_e, id: string) => {
+  markStoreTweaksSeen([id]);
 });
 
 ipcMain.handle("codexpp:install-store-tweak", (_e, id: string) => tweakFileUpdates.run(async () => {
   const { registry } = await fetchTweakStoreRegistry();
   const entry = registry.entries.find((candidate) => candidate.id === id);
   if (!entry) throw new Error(`Tweak store entry not found: ${id}`);
-  assertStoreEntryPlatformCompatible(entry);
-  assertStoreEntryRuntimeCompatible(entry);
-  const replaced = replacedStoreTweaks(entry, tweakState.discovered);
-  await installStoreTweak(entry, () => {
-    if (replaced.length === 0) return;
-    const state = readState();
-    retireReplacedTweaks(entry.id, replaced, join(userRoot!, "tweak-data"), state);
-    writeState(state);
-    log("info", `${entry.id} replaced ${replaced.map((tweak) => tweak.manifest.id).join(", ")}`);
-  });
+  await installStoreEntry(entry);
   return { installed: entry.id };
+}));
+
+// Installs every approved update the Store owns, one at a time, so a failed
+// tweak keeps its current copy and the rest still update.
+ipcMain.handle("codexpp:update-store-tweaks", () => tweakFileUpdates.run(async () => {
+  const { registry } = await fetchTweakStoreRegistry();
+  const seen = new Set(readState().tweakStoreSeen ?? []);
+  const pending = registry.entries.filter((entry) => canUpdateFromStore(storeEntryView(entry, seen)));
+  const updated: string[] = [];
+  const failed: { id: string; name: string; error: string }[] = [];
+  for (const entry of pending) {
+    try {
+      await installStoreEntry(entry);
+      updated.push(entry.id);
+    } catch (e) {
+      const error = e instanceof Error ? e.message : String(e);
+      log("warn", `updating store tweak ${entry.id} failed:`, error);
+      failed.push({ id: entry.id, name: entry.manifest.name, error });
+    }
+  }
+  return { updated, failed };
 }));
 
 ipcMain.handle("codexpp:pull-development-tweak", (_e, id: string) => tweakFileUpdates.run(async () => {
@@ -1501,6 +1495,56 @@ async function fetchTweakStoreRegistry(): Promise<TweakStoreFetchResult> {
     log("warn", "failed to fetch tweak store registry:", error.message);
     throw error;
   }
+}
+
+/** Describes a catalog entry against the installed tweaks for the Store UI. */
+function storeEntryView(entry: TweakStoreEntry, seen: ReadonlySet<string>): TweakStoreEntryView {
+  // A Store install under an id this entry replaces counts as an older
+  // install of it until installing the entry retires the replaced tweak.
+  const replaced = replacedStoreTweaks(entry, tweakState.discovered);
+  const local = tweakState.discovered.find((t) => t.manifest.id === entry.id) ?? replaced[0];
+  const source = local ? installedTweakSource(local.dir) : null;
+  const versionOrder = local ? compareVersions(entry.manifest.version, local.manifest.version) : 0;
+  return {
+    ...entry,
+    unseen: !local && !seen.has(entry.id),
+    platform: storeEntryPlatformCompatibility(entry),
+    runtime: storeEntryRuntimeCompatibility(entry),
+    installed: local && source
+      ? {
+          version: local.manifest.version,
+          enabled: isTweakEnabled(local.manifest.id),
+          source: source.kind,
+          checkout: source.kind === "development" ? source.checkout : null,
+          status: replaced.length > 0 || versionOrder > 0 ? "update" : versionOrder < 0 ? "ahead" : "current",
+          replaces: replaced.map((tweak) => ({ name: tweak.manifest.name, version: tweak.manifest.version })),
+        }
+      : null,
+  };
+}
+
+function markStoreTweaksSeen(ids: readonly string[]): void {
+  const state = readState();
+  const seen = new Set(state.tweakStoreSeen ?? []);
+  const size = seen.size;
+  for (const id of ids) seen.add(id);
+  if (seen.size === size) return;
+  state.tweakStoreSeen = [...seen];
+  writeState(state);
+}
+
+async function installStoreEntry(entry: TweakStoreEntry): Promise<void> {
+  assertStoreEntryPlatformCompatible(entry);
+  assertStoreEntryRuntimeCompatible(entry);
+  const replaced = replacedStoreTweaks(entry, tweakState.discovered);
+  await installStoreTweak(entry, () => {
+    if (replaced.length === 0) return;
+    const state = readState();
+    retireReplacedTweaks(entry.id, replaced, join(userRoot!, "tweak-data"), state);
+    writeState(state);
+    log("info", `${entry.id} replaced ${replaced.map((tweak) => tweak.manifest.id).join(", ")}`);
+  });
+  markStoreTweaksSeen([entry.id]);
 }
 
 async function installStoreTweak(entry: TweakStoreEntry, retireReplaced: () => void): Promise<void> {

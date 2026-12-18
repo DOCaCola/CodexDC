@@ -328,8 +328,9 @@ export interface TweakLogger {
 
 export interface SettingsApi {
   /**
-   * Register a section in the CodexDC "Tweaks" page. The section appears as
-   * a row beneath the tweak's own card. Use this for small per-tweak knobs.
+   * Register an options section for this tweak. The CodexDC "Tweaks" page
+   * shows an Options button on the tweak's row that opens a dialog with all
+   * of the tweak's sections.
    */
   register(section: SettingsSection): SettingsHandle;
 
