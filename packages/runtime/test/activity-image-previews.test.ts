@@ -13,15 +13,16 @@ case"functionCallOutput":{let e=null;null!=e&&ew.push(e)}}let c="id"in t?eA.item
 
 const card = `
 function card(c){let r=[],t;r[0]!==c.imagePaths?(t=c.imagePaths??[],r[0]=c.imagePaths,r[1]=t):t=r[1];let p=t,h=intl.formatMessage({id:"localConversation.imageView.previewAlt"});
-return(0,a.jsx)(gallery.BW,{srcs:p,conversationId:"thread",hostId:"local",alt:h,viewedImages:c,useImageDialog:!0})}`;
+return(0,a.jsx)(gallery.BW,{conversationId:"thread",hostId:"local",alt:h,viewedImages:{sources:p.map(src=>({src}))},useImageDialog:!0})}`;
 
 const gallery = `
-function ep(e){let{src:Z,conversationId:Y,imageLocation:X,chatGptConversationId:el,hostId:er,alt:eo,availableImageCount:ec,gallery:ew,onPreviewAvailabilityChange:eb}=e,e5=null,eX=null,f={kind:"worktree",path:Z,hostId:er,conversationId:Y};
+function ep(e){let{src:Z,liveSourceKey:eu,conversationId:Y,imageLocation:X,chatGptConversationId:el,hostId:er,alt:eo,availableImageCount:ec,gallery:ew,onPreviewAvailabilityChange:eb}=e,e5=null,eX=null,f={kind:"worktree",path:Z,hostId:er,conversationId:Y};
 let e4=R.a(f,null==e5?void 0:eX?.dataUpdatedAt),e7=e4.dataUrl??e5,e8=!e4.isLoading&&null==e4.dataUrl&&null==e5,ta=!1,ti=!1,C=()=>{e8&&eb?.(!1)},k=[e8];
 let tn=ta||ti||e8;if((0,u.useEffect)(C,k),tn){let e,t,n;return ew?.kind==="viewer"?null:{failed:Z}}return{display:e7}}
-const gallery={BW:function(e){let{srcs:n,viewedImages:v,conversationId:c,imageLocation:l,hostId:h,alt:b,imageSource:s,useImageDialog:d}=e;
+const gallery={BW:function(e){let{srcs:z,liveMessageId:f,viewedImages:v,conversationId:c,imageLocation:l,hostId:h,alt:b,imageSource:s,useImageDialog:d}=e;
+let n=v?v.sources.map(item=>item.src):z;
 let count=n.length,A={conversationId:c,imageLocation:l,hostId:h,alt:b,imageSource:s,useImageDialog:d,availableImageCount:count},g=e.selected??null,C=(index,src,available)=>availability.push([index,src,available]);
-let N=function(e,t){let l=n[e],i=ep;return(0,a.jsx)(i,{...A,frame:t,src:l,gallery:{kind:"thumbnail",open:()=>{}},onPreviewAvailabilityChange:t=>C(e,l,t)},e+":"+l)};
+let N=function(e,t){let l=n[e],i=ep;return(0,a.jsx)(i,{...A,liveSourceKey:f?f+":"+e:void 0,frame:t,src:l,gallery:{kind:"thumbnail",open:()=>{}},onPreviewAvailabilityChange:t=>C(e,l,t)},e+":"+l)};
 let m=n.map((e,t)=>N(t));
 let p=null!=g&&(0,a.jsx)(ep,{...A,src:g.src,onPreviewAvailabilityChange:e=>C(g.index,g.src,e),gallery:{kind:"viewer",close:()=>{}}});
 return[m,p]}};`;
@@ -31,10 +32,10 @@ let x=i.O(o.u,(e,{get:t})=>{let {thumbnailVersion,...l}=e;if(null!=e.thumbnailVe
 function v(e,t){let{data:F,isLoading:L}=(0,i._U)(x,{...e,thumbnailVersion:t});return{dataUrl:F?"data:image/png;base64,"+F.contentsBase64:null,isLoading:L}}`;
 
 const workspace = `
-const modules={bridge:(function(e,t,n){function watch(e){return e.watch(connect);function connect(){let p=e.rpc;return p.onRpcBroken(e),e}}n.d(t,{},{j:watch,t:function(e,t){let n=t?.distinguishPending}})})};
+const modules={bridge:(function(e,t,n){function watch(e){return e.watch(connect);function connect(){let p=e.rpc;return p.onRpcBroken(e),p.then(r=>{r.onRpcBroken(e)}),e}}n.d(t,{},{j:watch,t:function(e,t){let n=t?.distinguishPending}})})};
 function d(e,t=[]){return["workspace-file-binary",...t,e]}
 const time={D:{FIVE_SECONDS:5000}};
-function h(e,t){var n;return{queryKey:d(e,t),...(n=e).environmentId==null?{queryFn:({signal:t})=>read(n,t)}:{queryFn:()=>read(n)},staleTime:time.D.FIVE_SECONDS}}let f=i.O(o.u,e=>h(e));function m(e){return d(e,"open-file-preview")}n.d(r,{},{V:h});
+function h(e,t){let n=null!=e.environmentId&&null==e.attachedFile;return{queryKey:d(e,t),queryFn:t=>read(e,n?void 0:t.signal),...n&&{retry:()=>true},refetchOnMount:({state:{data:e}})=>!!e&&null==e.contentsBase64&&"always",staleTime:time.D.FIVE_SECONDS}}let f=i.O(o.u,e=>h(e));function m(e){return d(e,"open-file-preview")}n.d(r,{},{V:h});
 const readError="Binary file reads are not supported by this host";`;
 
 type Element = { component: (props: object) => unknown; props: Record<string, unknown>; key?: string };
@@ -123,7 +124,7 @@ function loadRenderer(chunks: string[]) {
 }
 
 test("all viewed-image thumbnails and the open viewer refresh when a file is overwritten", async () => {
-  const renderer = loadRenderer([items, card, gallery, workspace, query].map(patched));
+  const renderer = loadRenderer([items, card, workspace, gallery + query].map(patched));
   const path = "C:\\workspace\\frame.png";
   const [group] = renderer.groupImages({ itemTimingsById: {} }, [
     { type: "imageView", path, id: "before", completedAtMs: 1 },
@@ -152,17 +153,52 @@ test("all viewed-image thumbnails and the open viewer refresh when a file is ove
   await assertVisible("green");
 });
 
+test("explicit local environments refresh only the overwritten file while previews stay mounted", async () => {
+  const renderer = loadRenderer([items, card, workspace, gallery + query].map(patched));
+  const context = { hostId: "local", environmentId: "local", conversationId: "thread" };
+  const first = "E:/workspace/Ref 30.png";
+  const second = "E:/workspace/Ref 31.png";
+  const preview = (path: string) => renderer.v({ ...context, path }, "codexdc-viewed-image").dataUrl;
+  renderer.files.set(first, "old");
+  renderer.files.set(second, "unchanged");
+  preview(first);
+  preview(second);
+  await renderer.settle();
+  assert.equal(preview(first), "data:image/png;base64,old");
+  assert.equal(renderer.watches.size, 2);
+
+  renderer.files.set(first, "new");
+  renderer.watches.get(first)!();
+  assert.equal(preview(second), "data:image/png;base64,unchanged");
+  preview(first);
+  await renderer.settle();
+  assert.equal(preview(first), "data:image/png;base64,new");
+  renderer.unmount();
+  assert.equal(renderer.watches.size, 0);
+});
+
+test("the watcher requires a unique RPC export and a shared binary file key", () => {
+  for (const source of [
+    workspace.replaceAll(".onRpcBroken(", ".subscribe("),
+    workspace + workspace.slice(0, workspace.indexOf("function d(")),
+    workspace.replace('d(e,"open-file-preview")', 'other(e,"open-file-preview")'),
+  ]) {
+    assert.deepEqual(patchActivityImagePreviews(source), { source, failed: ["image-view-file-watch"] });
+  }
+});
+
 test("attachments and hosted reads retain their own file source without a host watch", async () => {
   const renderer = loadRenderer([items, card, gallery, workspace, query].map(patched));
   const path = "/workspace/upload.png";
   renderer.files.set(path, "green");
-  const element = { component: renderer.gallery.BW, props: { srcs: [path], conversationId: "thread" } };
+  const element = { component: renderer.gallery.BW, props: { srcs: [path], liveMessageId: "live", conversationId: "thread" } };
   renderer.renderGallery(element);
   await renderer.settle();
   assert.deepEqual(renderer.renderGallery(element).thumbnails, [{ display: "data:image/png;base64,green" }]);
   assert.deepEqual(Array.from(renderer.x({ path, thumbnailVersion: 42 }).queryKey.slice(0, 3)), ["workspace-file-binary", "sent-image-original", 42]);
-  for (const context of [{ environmentId: "remote" }, { attachedFile: { path } }]) {
-    const options = renderer.x({ path, ...context, thumbnailVersion: "codexdc-viewed-image" });
+  for (const context of [{ environmentId: "remote" }, { attachedFile: { path } }, { environmentId: "local", attachedFile: { path } }]) {
+    const options = renderer.x({ path, hostId: "local", ...context, thumbnailVersion: "codexdc-viewed-image" });
+    assert.equal(typeof options.retry === "function", context.environmentId === "remote");
     assert.equal((await options.queryFn({})).contentsBase64, "green");
     assert.equal(options.refetchOnMount, "always");
   }

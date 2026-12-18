@@ -3,6 +3,7 @@ type Rewrite = readonly [pattern: RegExp, replace: (groups: Captures, match: str
 
 const ident = String.raw`[$\w]+`;
 const call = String.raw`(?:${ident}\.${ident}|\(0,${ident}\.${ident}\))`;
+const propBindings = String.raw`(?:${ident}:${ident},)*`;
 const imageViewVersion = '"codexdc-viewed-image"';
 
 // The gallery explicitly picks its shared props. Forward its own viewedImages
@@ -13,12 +14,12 @@ const patches = [
     matches: (source: string) => source.includes('gallery:{kind:"viewer"') && source.includes("availableImageCount:"),
     rewrites: [[
       new RegExp(
-        String.raw`\{srcs:${ident},viewedImages:(?<viewed>${ident}),conversationId:(?<conversation>${ident}),[^;]{0,250};` +
+        String.raw`\{srcs:${ident},${propBindings}viewedImages:(?<viewed>${ident}),conversationId:(?<conversation>${ident}),[^;]{0,250};` +
           String.raw`[^]{0,1800}?\{conversationId:\k<conversation>,imageLocation:${ident},hostId:${ident},alt:${ident},imageSource:${ident},useImageDialog:${ident},availableImageCount:${ident}(?=\})`,
       ),
       ({ viewed }: Captures, match: string) => `${match},codexdcViewedImage:null!=${viewed}`,
     ], [
-      new RegExp(String.raw`\{src:${ident},conversationId:${ident},imageLocation:${ident},chatGptConversationId:${ident},hostId:${ident},alt:${ident},availableImageCount:`),
+      new RegExp(String.raw`\{src:${ident},${propBindings}conversationId:${ident},imageLocation:${ident},chatGptConversationId:${ident},hostId:${ident},alt:${ident},availableImageCount:`),
       (_groups: Captures, match: string) => `{codexdcViewedImage,${match.slice(1)}`,
     ], [
       new RegExp(String.raw`(?<read>${call}\((?<location>${ident}),)(?<version>null==${ident}\?void 0:${ident}\?\.dataUpdatedAt)\)`),
@@ -43,28 +44,35 @@ const patches = [
 // previews. The atom is shared by host and path. Its disposer releases the
 // native watch when the last mounted preview stops observing it.
 function patchWorkspaceFiles(source: string): string | null {
-  const subscription = source.match(new RegExp(
-    String.raw`return ${ident}\.onRpcBroken\([^;]{0,180}?\}\}\s*${ident}\.d\(${ident},\{\},\{(?<subscribe>${ident}):${ident},${ident}:function\(${ident},${ident}\)\{let ${ident}=${ident}\?\.distinguishPending`,
+  // Identify the subscription by its export, independently of how the RPC
+  // client handles synchronous and asynchronous disposal.
+  const [subscription, duplicate] = source.matchAll(new RegExp(
+    String.raw`${ident}\.d\(${ident},\{\},\{(?<subscribe>${ident}):${ident},${ident}:function\(${ident},${ident}\)\{let ${ident}=${ident}\?\.distinguishPending`,
+    "g",
   ));
-  if (!subscription?.groups || subscription.index === undefined) return null;
+  if (!subscription?.groups || duplicate) return null;
   const factory = source.lastIndexOf(":(function(", subscription.index);
+  if (factory < 0 || !source.slice(factory, subscription.index).includes(".onRpcBroken(")) return null;
   const module = source.slice(0, factory).match(/[$\w]+$/)?.[0];
   if (!module) return null;
   const { subscribe } = subscription.groups;
+  // The binary query and open-file preview share a key builder. Match that
+  // relationship and leave the native read, retry and refetch logic intact.
   return applyRewrites(source, [[
     new RegExp(
-      String.raw`function (?<options>${ident})\((?<file>${ident}),(?<key>${ident})\)\{(?:var ${ident};)?return\{queryKey:(?<queryKey>${ident})\(\k<file>,\k<key>\),[^;]{0,160}?queryFn:\(\{signal:${ident}\}\)[^;]{0,700}?staleTime:${ident}\.${ident}\.FIVE_SECONDS\}\}` +
-        String.raw`let ${ident}=(?<atoms>${ident})\.O\((?<scope>${ident}\.u),${ident}=>\k<options>\(${ident}\)\);function ${ident}\(${ident}\)\{return \k<queryKey>\(${ident},"open-file-preview"\)\}(?<loader>${ident})\.d\(`,
+      String.raw`function (?<options>${ident})\((?<file>${ident}),(?<key>${ident})\)\{` +
+        String.raw`(?=[^{}]{0,250}return\{queryKey:(?<queryKey>${ident})\(\k<file>,\k<key>\),[^]{0,1500}?\}\}` +
+        String.raw`let ${ident}=(?<atoms>${ident})\.O\((?<scope>${ident}\.u),${ident}=>\k<options>\(${ident}\)\);function ${ident}\(${ident}\)\{return \k<queryKey>\(${ident},"open-file-preview"\)\}(?<loader>${ident})\.d\()`,
     ),
-    ({ options, file, key, atoms, scope, loader }, match) => {
+    ({ options, file, key, atoms, scope, loader }) => {
       const revision = `const codexdcImageRevision=${atoms}.A(${scope},()=>0,({hostId,path},{scope,set})=>{let revision=0;` +
         `return ${loader}(${JSON.stringify(module)}).${subscribe}(scope,hostId,(client,_,notify)=>client.rpc.watchFile(path,()=>notify()),()=>set(++revision),()=>{})});`;
-      // Attached and environment files have their own read context and may
-      // have no corresponding path on the host. Always keep their native read.
-      const watch = `if(${key}?.[0]===${imageViewVersion}&&!${file}.attachedFile&&${file}.environmentId==null)` +
+      // Desktop identifies host files by either an absent environment or
+      // "local". Attachments and other environments own their own paths.
+      const watch = `if(${key}?.[0]===${imageViewVersion}&&!${file}.attachedFile&&` +
+        `(${file}.environmentId==null||${file}.environmentId==="local"))` +
         `${key}=[...${key},get(codexdcImageRevision,{hostId:${file}.hostId,path:${file}.path})];`;
-      const signature = `function ${options}(${file},${key}){`;
-      return revision + match.replace(signature, `function ${options}(${file},${key},get){${watch}`);
+      return revision + `function ${options}(${file},${key},get){${watch}`;
     },
   ]]);
 }
