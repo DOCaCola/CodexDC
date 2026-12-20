@@ -5,41 +5,27 @@ import type { Protocol } from "electron";
 import { patchActivityImagePreviews } from "../src/activity-image-previews";
 import { installRendererPatches } from "../src/renderer-scripts";
 
-// Small renderer fixtures with the same call, memo and module shapes as the bundle.
-const items = `
-function groupImages(eA,items){let ew=[],e$=null;for(const t of items){let n=t;switch(n.type){
-case"imageView":if(null!=e$){e$.imageCount+=1,e$.imagePaths.push(n.path);break}e$={type:"image-view",id:n.id,imageCount:1,imagePaths:[n.path]},ew.push(e$);break;
-case"functionCallOutput":{let e=null;null!=e&&ew.push(e)}}let c="id"in t?eA.itemTimingsById?.[t.id]:void 0}return ew}`;
-
-const card = `
-function card(c){let r=[],t;r[0]!==c.imagePaths?(t=c.imagePaths??[],r[0]=c.imagePaths,r[1]=t):t=r[1];let p=t,h=intl.formatMessage({id:"localConversation.imageView.previewAlt"});
-return(0,a.jsx)(gallery.BW,{conversationId:"thread",hostId:"local",alt:h,viewedImages:{sources:p.map(src=>({src}))},useImageDialog:!0})}`;
-
+// Desktop keeps the inspection ID on each source, including repeated paths.
+// The viewer indexes the filtered list of available images.
 const gallery = `
-function ep(e){let{src:Z,liveSourceKey:eu,conversationId:Y,imageLocation:X,chatGptConversationId:el,hostId:er,alt:eo,availableImageCount:ec,gallery:ew,onPreviewAvailabilityChange:eb}=e,e5=null,eX=null,f={kind:"worktree",path:Z,hostId:er,conversationId:Y};
-let e4=R.a(f,null==e5?void 0:eX?.dataUpdatedAt),e7=e4.dataUrl??e5,e8=!e4.isLoading&&null==e4.dataUrl&&null==e5,ta=!1,ti=!1,C=()=>{e8&&eb?.(!1)},k=[e8];
-let tn=ta||ti||e8;if((0,u.useEffect)(C,k),tn){let e,t,n;return ew?.kind==="viewer"?null:{failed:Z}}return{display:e7}}
-const gallery={BW:function(e){let{srcs:z,liveMessageId:f,viewedImages:v,conversationId:c,imageLocation:l,hostId:h,alt:b,imageSource:s,useImageDialog:d}=e;
-let n=v?v.sources.map(item=>item.src):z;
-let count=n.length,A={conversationId:c,imageLocation:l,hostId:h,alt:b,imageSource:s,useImageDialog:d,availableImageCount:count},g=e.selected??null,C=(index,src,available)=>availability.push([index,src,available]);
-let N=function(e,t){let l=n[e],i=ep;return(0,a.jsx)(i,{...A,liveSourceKey:f?f+":"+e:void 0,frame:t,src:l,gallery:{kind:"thumbnail",open:()=>{}},onPreviewAvailabilityChange:t=>C(e,l,t)},e+":"+l)};
-let m=n.map((e,t)=>N(t));
-let p=null!=g&&(0,a.jsx)(ep,{...A,src:g.src,onPreviewAvailabilityChange:e=>C(g.index,g.src,e),gallery:{kind:"viewer",close:()=>{}}});
-return[m,p]}};`;
+function ep(e){
+ let {src:Z,liveSourceKey:eu,conversationId:Y,imageLocation:X,chatGptConversationId:el,hostId:er,alt:eo,availableImageCount:ec}=e;
+ let f={kind:"worktree",path:Z,hostId:er,conversationId:Y,environmentId:"local"},e5=null,eX=null;
+ return R.a(f,null==e5?void 0:eX?.dataUpdatedAt)
+}
+function gallery(e){
+ let {srcs:p,liveMessageId:f,viewedImages:h,conversationId:g,hostId:v}=e;
+ let C=h?h.sources:p.map(src=>({src})),L={conversationId:g,hostId:v,availableImageCount:C.length};
+ let D=function(e,t){let n=h?.sources[e]?.readId;return t};
+ let W=function(e,t,n){let i=ep;return D(t,(0,a.jsx)(i,{...L,liveSourceKey:f,frame:n,src:e,gallery:{kind:"thumbnail",open:()=>{}}}))};
+ let thumbs=C.map((item,index)=>W(item.src,index)),S=e.available,N=e.selected,j=S&&C[S[N]];
+ let viewer=null!=j&&D(S[N],(0,a.jsx)(ep,{...L,src:j.src,onPreviewAvailabilityChange:()=>{},gallery:{kind:"viewer",close:()=>{}}}));
+ return {thumbs,viewer}
+}`;
 
 const query = `
 let x=i.O(o.u,(e,{get:t})=>{let {thumbnailVersion,...l}=e;if(null!=e.thumbnailVersion)return{...r.V(l,["sent-image-original",e.thumbnailVersion]),gcTime:0};return r.V(l)});
-function v(e,t){let{data:F,isLoading:L}=(0,i._U)(x,{...e,thumbnailVersion:t});return{dataUrl:F?"data:image/png;base64,"+F.contentsBase64:null,isLoading:L}}`;
-
-const workspace = `
-const modules={bridge:(function(e,t,n){function watch(e){return e.watch(connect);function connect(){let p=e.rpc;return p.onRpcBroken(e),p.then(r=>{r.onRpcBroken(e)}),e}}n.d(t,{},{j:watch,t:function(e,t){let n=t?.distinguishPending}})})};
-function d(e,t=[]){return["workspace-file-binary",...t,e]}
-const time={D:{FIVE_SECONDS:5000}};
-function h(e,t){let n=null!=e.environmentId&&null==e.attachedFile;return{queryKey:d(e,t),queryFn:t=>read(e,n?void 0:t.signal),...n&&{retry:()=>true},refetchOnMount:({state:{data:e}})=>!!e&&null==e.contentsBase64&&"always",staleTime:time.D.FIVE_SECONDS}}let f=i.O(o.u,e=>h(e));function m(e){return d(e,"open-file-preview")}n.d(r,{},{V:h});
-const readError="Binary file reads are not supported by this host";`;
-
-type Element = { component: (props: object) => unknown; props: Record<string, unknown>; key?: string };
-type Preview = { display?: string; failed?: string } | null;
+function v(e,t){return x({...e,thumbnailVersion:t})}`;
 
 function patched(source: string): string {
   const result = patchActivityImagePreviews(source);
@@ -47,162 +33,112 @@ function patched(source: string): string {
   return result.source;
 }
 
-function loadRenderer(chunks: string[]) {
-  const files = new Map<string, string>();
-  const availability: unknown[] = [];
-  const results = new Map<string, unknown>();
-  const pending = new Map<string, Promise<unknown>>();
-  const watches = new Map<string, () => void>();
-  const revisions = new Map<string, { value: number; dispose: () => void }>();
-  type Target = { hostId: string; path: string };
-  type Atom = { mount: (target: Target, state: { scope: object; set: (value: number) => void }) => () => void };
-  const get = (atom: Atom, target: Target) => {
-    const key = JSON.stringify(target);
-    if (!revisions.has(key)) {
-      const entry = { value: 0, dispose: () => {} };
-      entry.dispose = atom.mount(target, { scope: {}, set: value => { entry.value = value; } });
-      revisions.set(key, entry);
-    }
-    return revisions.get(key)!.value;
-  };
-  const rpc = {
-    watchFile(path: string, notify: () => void) {
-      watches.set(path, notify);
-      return () => watches.delete(path);
-    },
-  };
-  const loader = Object.assign((id: string) => {
-    assert.equal(id, "bridge");
-    return { j: (_scope: object, hostId: string, subscribe: Function, notify: () => void) => subscribe({ rpc }, hostId, notify) };
-  }, { d: (out: object, _: object, exports: object) => Object.assign(out, exports) });
-  const context: Record<string, unknown> = {
-    availability,
-    intl: { formatMessage: ({ id }: { id: string }) => id },
-    a: { jsx: (component: Element["component"], props: Element["props"], key?: string) => ({ component, props, key }) },
-    u: { useEffect: (effect: () => void) => effect() },
-    o: { u: "scope" },
-    r: {},
-    n: loader,
-    read: async ({ path }: Target) => ({ contentsBase64: files.get(path) }),
-    i: {
-      A: (_scope: unknown, _initial: unknown, mount: Atom["mount"]) => ({ mount }),
-      O: (_scope: unknown, build: (params: object, options: object) => object) => (params: object) => build(params, { get }),
-      _U: (family: (params: object) => { queryKey: unknown[]; queryFn: (context: object) => Promise<unknown> }, params: object) => {
-        const options = family(params);
-        const key = JSON.stringify(options.queryKey);
-        if (results.has(key)) return { data: results.get(key), isLoading: false, isFetching: false, isError: false };
-        if (!pending.has(key)) {
-          pending.set(key, options.queryFn({ signal: new AbortController().signal }).then(data => results.set(key, data)));
-        }
-        return { data: undefined, isLoading: true, isFetching: true, isError: false };
-      },
-    },
-  };
-  const renderer = runInNewContext(`${chunks.join("\n")}\n({groupImages,card,gallery,v,x})`, context);
-  context.R = { a: renderer.v };
+type FileRequest = { path: string; environmentId?: string; attachedFile?: { path: string } };
+type Options = {
+  queryKey: unknown[];
+  queryFn: () => string;
+  gcTime?: number;
+  staleTime: number;
+};
 
-  // Copy renderer values into this realm so strict deep equality compares plain data.
-  const render = (element: Element) => structuredClone(element.component(element.props)) as Preview;
-  return {
-    ...renderer,
-    files,
-    watches,
-    availability: () => structuredClone(availability),
-    settle: () => Promise.all(pending.values()),
-    // Queries with gcTime 0 lose their cached result once no preview uses them.
-    unmount() {
-      for (const entry of revisions.values()) entry.dispose();
-      revisions.clear();
-      results.clear();
-      pending.clear();
+function loadRenderer() {
+  const files = new Map<string, string>();
+  const reads: string[] = [];
+  const R: Record<string, unknown> = {};
+  const renderer = runInNewContext(patched(gallery + query) + ";({gallery,v})", {
+    R,
+    a: { jsx: (component: (props: object) => Options, props: object) => component(props) },
+    o: { u: "scope" },
+    i: { O: (_: unknown, build: Function) => (params: object) => build(params, {}) },
+    r: {
+      V: (request: FileRequest, key: unknown[] = []) => ({
+        queryKey: ["workspace-file-binary", ...key, request],
+        staleTime: 5000,
+        queryFn: () => {
+          reads.push(request.path);
+          return files.get(request.path);
+        },
+      }),
     },
-    renderGallery(element: Element, selected?: { index: number; src: string }) {
-      const [thumbnails, viewer] = element.component({ ...element.props, selected }) as [Element[], Element | false];
-      return { thumbnails: Array.from(thumbnails, render), viewer: viewer && render(viewer) };
+  });
+  R.a = renderer.v;
+
+  const cache = new Map<string, string>();
+  function read(options: Options) {
+    const key = JSON.stringify(options.queryKey);
+    if (!cache.has(key)) cache.set(key, options.queryFn());
+    return cache.get(key);
+  }
+
+  return {
+    files, reads, read, ...renderer,
+    inspect(sources: { src: string; readId: string }[], available?: number[]) {
+      return renderer.gallery({
+        conversationId: "thread", hostId: "local", viewedImages: { sources }, available, selected: 0,
+      }) as { thumbs: Options[]; viewer: Options | false };
     },
   };
 }
 
-test("all viewed-image thumbnails and the open viewer refresh when a file is overwritten", async () => {
-  const renderer = loadRenderer([items, card, workspace, gallery + query].map(patched));
-  const path = "C:\\workspace\\frame.png";
-  const [group] = renderer.groupImages({ itemTimingsById: {} }, [
-    { type: "imageView", path, id: "before", completedAtMs: 1 },
-    { type: "imageView", path, id: "after" },
-  ]);
-  assert.equal(group.imageCount, 2);
-  const element = renderer.card(group);
-  const selected = { index: 0, src: path };
-  const assertVisible = async (contents: string) => {
-    renderer.renderGallery(element, selected);
-    await renderer.settle();
-    const expected = { display: "data:image/png;base64," + contents };
-    assert.deepEqual(renderer.renderGallery(element, selected), { thumbnails: [expected, expected], viewer: expected });
-  };
+test("each inspection reads the current file once and its viewer shares that preview", () => {
+  const renderer = loadRenderer();
+  const src = "E:/workspace/frame.png";
+  const first = { src, readId: "before" };
+  const second = { src, readId: "after" };
+  renderer.files.set(src, "blue");
+  const original = renderer.inspect([first]).thumbs[0];
+  assert.equal(renderer.read(original), "blue");
 
-  renderer.files.set(path, "blue");
-  await assertVisible("blue");
-  assert.equal(renderer.watches.size, 1);
-  renderer.files.set(path, "red");
-  renderer.watches.get(path)!();
-  await assertVisible("red");
-  assert.deepEqual(renderer.availability(), []);
-  renderer.unmount();
-  assert.equal(renderer.watches.size, 0);
-  renderer.files.set(path, "green");
-  await assertVisible("green");
+  renderer.files.set(src, "red");
+  const { thumbs, viewer } = renderer.inspect([first, second], [1]);
+  assert.ok(viewer);
+  assert.equal(renderer.read(thumbs[0]), "blue");
+  assert.equal(renderer.read(thumbs[1]), "red");
+  assert.equal(renderer.read(viewer), "red");
+  assert.deepEqual(renderer.reads, [src, src]);
+  assert.equal(original.staleTime, Infinity);
+  assert.equal(original.gcTime, 60_000);
+  assert.equal(original.refetchOnMount, undefined);
 });
 
-test("explicit local environments refresh only the overwritten file while previews stay mounted", async () => {
-  const renderer = loadRenderer([items, card, workspace, gallery + query].map(patched));
-  const context = { hostId: "local", environmentId: "local", conversationId: "thread" };
-  const first = "E:/workspace/Ref 30.png";
-  const second = "E:/workspace/Ref 31.png";
-  const preview = (path: string) => renderer.v({ ...context, path }, "codexdc-viewed-image").dataUrl;
-  renderer.files.set(first, "old");
-  renderer.files.set(second, "unchanged");
-  preview(first);
-  preview(second);
-  await renderer.settle();
-  assert.equal(preview(first), "data:image/png;base64,old");
-  assert.equal(renderer.watches.size, 2);
+test("rebuilding 200 thumbnails and appending a new read leaves old queries untouched", () => {
+  const renderer = loadRenderer();
+  const sources = Array.from({ length: 200 }, (_, index) => ({
+    src: "C:/images/" + index + ".png", readId: String(index),
+  }));
+  for (const { src } of sources) renderer.files.set(src, "original");
+  renderer.inspect(sources).thumbs.forEach(renderer.read);
+  assert.equal(renderer.reads.length, 200);
 
-  renderer.files.set(first, "new");
-  renderer.watches.get(first)!();
-  assert.equal(preview(second), "data:image/png;base64,unchanged");
-  preview(first);
-  await renderer.settle();
-  assert.equal(preview(first), "data:image/png;base64,new");
-  renderer.unmount();
-  assert.equal(renderer.watches.size, 0);
+  const src = sources[0].src;
+  renderer.files.set(src, "updated");
+  const next = renderer.inspect([...sources, { src, readId: "new" }]);
+  const previews = next.thumbs.map(renderer.read);
+  assert.equal(previews[0], "original");
+  assert.equal(previews[200], "updated");
+  assert.equal(renderer.reads.length, 201);
 });
 
-test("the watcher requires a unique RPC export and a shared binary file key", () => {
-  for (const source of [
-    workspace.replaceAll(".onRpcBroken(", ".subscribe("),
-    workspace + workspace.slice(0, workspace.indexOf("function d(")),
-    workspace.replace('d(e,"open-file-preview")', 'other(e,"open-file-preview")'),
-  ]) {
-    assert.deepEqual(patchActivityImagePreviews(source), { source, failed: ["image-view-file-watch"] });
-  }
-});
-
-test("attachments and hosted reads retain their own file source without a host watch", async () => {
-  const renderer = loadRenderer([items, card, gallery, workspace, query].map(patched));
+test("uploads, native thumbnail versions and file read contexts are preserved", () => {
+  const renderer = loadRenderer();
   const path = "/workspace/upload.png";
-  renderer.files.set(path, "green");
-  const element = { component: renderer.gallery.BW, props: { srcs: [path], liveMessageId: "live", conversationId: "thread" } };
-  renderer.renderGallery(element);
-  await renderer.settle();
-  assert.deepEqual(renderer.renderGallery(element).thumbnails, [{ display: "data:image/png;base64,green" }]);
-  assert.deepEqual(Array.from(renderer.x({ path, thumbnailVersion: 42 }).queryKey.slice(0, 3)), ["workspace-file-binary", "sent-image-original", 42]);
-  for (const context of [{ environmentId: "remote" }, { attachedFile: { path } }, { environmentId: "local", attachedFile: { path } }]) {
-    const options = renderer.x({ path, hostId: "local", ...context, thumbnailVersion: "codexdc-viewed-image" });
-    assert.equal(typeof options.retry === "function", context.environmentId === "remote");
-    assert.equal((await options.queryFn({})).contentsBase64, "green");
-    assert.equal(options.refetchOnMount, "always");
+  const { thumbs } = renderer.gallery({ srcs: [path], liveMessageId: "live", conversationId: "thread" });
+  assert.equal(thumbs[0].queryKey.length, 2);
+  assert.equal(thumbs[0].staleTime, 5000);
+  for (const version of [42, "original"]) {
+    const options = renderer.v({ path }, version);
+    assert.deepEqual(options.queryKey.slice(0, 3), ["workspace-file-binary", "sent-image-original", version]);
+    assert.equal(options.gcTime, 0);
   }
-  assert.equal(renderer.watches.size, 0);
+  for (const context of [{ environmentId: "remote" }, { attachedFile: { path } }]) {
+    const options = renderer.v({ path, ...context }, "codexdc-viewed-image:call");
+    assert.deepEqual(structuredClone(options.queryKey.at(-1)), { path, ...context });
+  }
+});
+
+test("an unrecognized viewer leaves the gallery intact and reports the mismatch", () => {
+  const source = gallery.replace("D(S[N],", "D(selected,");
+  assert.deepEqual(patchActivityImagePreviews(source), { source, failed: ["image-view-gallery"] });
 });
 
 function installOnFakeProtocol() {
