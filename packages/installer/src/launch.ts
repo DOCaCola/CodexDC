@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import kleur from "kleur";
-import { backendEnvironment, prepareBackend, type BackendState } from "./backend.js";
+import { backendEnvironment, backendStatus, prepareBackend, type BackendStatus } from "./backend.js";
 import { userPaths } from "./paths.js";
 import { readState } from "./state.js";
 import { resolveWindowsExecutable } from "./platform.js";
@@ -54,7 +54,7 @@ async function launchManagedDesktop(): Promise<void> {
   if (!state) throw new Error("Install CodexDC first.");
   const backend = await prepareBackend();
   if (process.platform === "win32") logWindowsLaunch("Maintenance completed; preparing the desktop launch");
-  console.log(`CLI backend: ${describeBackend(backend)}`);
+  console.log(`CLI backend: ${describeBackend(backendStatus(backend))}`);
   const env = backendEnvironment(backend, process.env);
   const executable = process.platform === "darwin"
     ? join(state.appRoot, "Contents", "MacOS", JSON.parse(readFileSync(
@@ -81,10 +81,10 @@ async function launchManagedDesktop(): Promise<void> {
   child.unref();
 }
 
-function describeBackend(state: BackendState): string {
+function describeBackend(state: BackendStatus): string {
   switch (state.provider) {
     case "fork": return `DC fork ${state.installed!.tag}`;
     case "bundled": return "desktop bundled";
-    case "development": return `local ${state.development!.executable} (${state.development!.version})`;
+    case "development": return `local ${state.development!.executable} (${state.development!.version ?? "version unavailable"})`;
   }
 }

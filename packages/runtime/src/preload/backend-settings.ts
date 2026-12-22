@@ -16,7 +16,7 @@ interface BackendStatus {
   updateCheck?: { checkedAt: string; error?: string };
   installed?: CliPackage;
   previous?: CliPackage;
-  development?: { executable: string; version: string };
+  development?: { executable: string; version?: string; versionError?: string };
   activeExecutable: string | null;
   activeVersion: string | null;
 }
@@ -123,9 +123,13 @@ export function renderBackendSettings(root: HTMLElement): void {
 
     reveal(local.row, selected === "development");
     if (!draftLocal) path.value = state.development?.executable ?? "";
-    localInfo.textContent = state.development && !draftLocal
-      ? shortVersion(state.development.version)
-      : "Uses your build in place, so rebuilds apply on the next launch.";
+    if (!state.development || draftLocal) {
+      localInfo.textContent = "Uses your build in place, so rebuilds apply on the next launch.";
+    } else if (state.development.version) {
+      localInfo.textContent = `Version ${shortVersion(state.development.version)}`;
+    } else {
+      localInfo.textContent = `Could not read the version: ${state.development.versionError}`;
+    }
 
     reveal(fork.row, selected === "fork");
     reveal(auto.row, selected === "fork");

@@ -52,6 +52,7 @@ Use **Settings → Codex-DC → Config → Codex CLI**, or Setup → Choose Code
   checks its SHA-256, and probes app-server initialization before making it available.
 - **Desktop bundled** uses the CLI supplied with the desktop.
 - **Local executable** uses a validated executable directly, without copying your build.
+  Its version is read from the file each time the settings open, so rebuilds show up there.
 
 Choosing a source saves it immediately. Selecting DC fork installs it when needed.
 Setup also prepares it by default. Existing saved selections take precedence; on first

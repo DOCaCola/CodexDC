@@ -142,7 +142,7 @@ test("a backend elevation mismatch uses the Cancel/Kill flow even when the runti
       },
     };
     const state = { appRoot: root } as InstallerState;
-    const selection = { provider: "development" as const, development: { executable: backend, version: "test" } };
+    const selection = { provider: "development" as const, development: { executable: backend } };
     assert.equal(await guardWindowsLaunch(state, selection, root, deps), false);
     assert.equal(kills, 0);
     deps.confirm = () => true;

@@ -7,7 +7,7 @@ import { uninstall } from "./uninstall.js";
 import { safeMode } from "./safe-mode.js";
 import { installManagedMac, uninstallManagedMac } from "../managed-mac.js";
 import { launchManaged } from "../launch.js";
-import { backendState, checkBackend, updateBackend, selectAvailableBackend, rollbackBackend, configureDevelopmentBackend } from "../backend.js";
+import { backendState, backendStatus, checkBackend, updateBackend, selectAvailableBackend, rollbackBackend, configureDevelopmentBackend } from "../backend.js";
 import { userPaths } from "../paths.js";
 import { updateCodex } from "./update-codex.js";
 
@@ -58,7 +58,7 @@ export async function manager(): Promise<void> {
           break;
         }
         case "backend": {
-          console.log(JSON.stringify(backendState(), null, 2));
+          console.log(JSON.stringify(backendStatus(), null, 2));
           const { choice } = await prompts({ type: "select", name: "choice", message: "Codex CLI",
             choices: [
               { title: "DC fork", value: "fork" },

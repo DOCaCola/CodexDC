@@ -16,8 +16,12 @@ export interface BackendState {
   updateCheck?: { checkedAt: string; error?: string };
   installed?: BackendPackage;
   previous?: BackendPackage;
-  development?: { executable: string; version: string };
+  development?: { executable: string };
 }
+/** The saved selection plus the version the local executable reports right now. */
+export type BackendStatus = Omit<BackendState, "development"> & {
+  development?: { executable: string; version?: string; versionError?: string };
+};
 
 export function backendState(root = userPaths().root): BackendState {
   const file = join(root, "backend.json");
@@ -25,6 +29,14 @@ export function backendState(root = userPaths().root): BackendState {
   const state = JSON.parse(readFileSync(file, "utf8")) as BackendState;
   if (!["bundled", "fork", "development"].includes(state.provider)) throw new Error("Invalid CLI backend selection");
   return state;
+}
+
+/** Local executables are rebuilt in place, so their version is read on request and never saved. */
+export function backendStatus(state = backendState(), readVersion = cliVersion): BackendStatus {
+  if (!state.development) return state;
+  const { executable } = state.development;
+  try { return { ...state, development: { executable, version: readVersion(executable) } }; }
+  catch (error) { return { ...state, development: { executable, versionError: (error as Error).message } }; }
 }
 
 function save(state: BackendState, root: string): void {
@@ -84,8 +96,8 @@ export async function configureDevelopmentBackend(
 ): Promise<BackendState> {
   if (!executable.trim()) throw new Error("Specify the local CLI executable path.");
   const path = resolve(executable);
-  const version = await probe(path, root);
-  save({ ...backendState(root), provider: "development", development: { executable: path, version } }, root);
+  await probe(path, root);
+  save({ ...backendState(root), provider: "development", development: { executable: path } }, root);
   return backendState(root);
 }
 
@@ -125,6 +137,10 @@ export function validateBackendPackage(root: string, platform = process.platform
   return join(root, entrypoint);
 }
 
+function cliVersion(executable: string, env = process.env): string {
+  return execFileSync(executable, ["--version"], { env, encoding: "utf8", timeout: 15_000, windowsHide: true }).trim();
+}
+
 /** Checks app-server startup in a disposable home; never starts a user task. */
 export async function probeBackend(executable: string, root = userPaths().root): Promise<string> {
   // The CLI refuses helper aliases when CODEX_HOME is inside the system temp
@@ -134,7 +150,7 @@ export async function probeBackend(executable: string, root = userPaths().root):
   const home = mkdtempSync(join(probes, "probe-"));
   const env = { ...process.env, CODEX_HOME: home };
   try {
-    const version = execFileSync(executable, ["--version"], { env, encoding: "utf8", timeout: 15_000, windowsHide: true }).trim();
+    const version = cliVersion(executable, env);
     await new Promise<void>((resolve, reject) => {
       const child = spawn(executable, ["app-server"], { env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
       let output = "";

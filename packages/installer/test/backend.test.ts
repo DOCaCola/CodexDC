@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { backendAssetName, backendEnvironment, backendState, rollbackBackend, selectBackend, configureDevelopmentBackend, prepareBackend, selectAvailableBackend } from "../src/backend";
+import { backendAssetName, backendEnvironment, backendState, backendStatus, rollbackBackend, selectBackend, configureDevelopmentBackend, prepareBackend, selectAvailableBackend } from "../src/backend";
 import { containedArchivePath, expectedChecksum, releaseAsset, verifyChecksum } from "../src/releases";
 
 test("bundled backend removes inherited override without changing the parent environment", () => {
@@ -32,6 +32,20 @@ test("development selection uses the live build and preserves selection on faile
     selectBackend("development", root);
     rmSync(executable);
     assert.throws(() => backendEnvironment(backendState(root), {}), /local CLI is missing/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("local executable status reports the current build instead of the version at selection", async () => {
+  const root = mkdtempSync(join(tmpdir(), "codexdc-dev-version-"));
+  try {
+    await configureDevelopmentBackend(process.execPath, root, async () => "codex-cli 1.0.0");
+    assert.deepEqual(backendState(root).development, { executable: process.execPath });
+    assert.equal(backendStatus(backendState(root)).development?.version, process.version);
+    assert.equal(backendStatus(backendState(root), () => "codex-cli 2.0.0").development?.version, "codex-cli 2.0.0");
+    const executable = join(root, "missing");
+    const missing = backendStatus({ provider: "development", development: { executable } }).development!;
+    assert.equal(missing.version, undefined);
+    assert.match(missing.versionError!, /ENOENT/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

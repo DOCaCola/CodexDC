@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { findSourceRoot } from "./source-root.js";
 import { forwardToActivePackage } from "./active-package.js";
 import { manager } from "./commands/manager.js";
-import { backendState, checkBackend, installBackend, updateBackend, selectAvailableBackend, rollbackBackend, configureDevelopmentBackend, setBackendAutoUpdate } from "./backend.js";
+import { backendStatus, checkBackend, installBackend, updateBackend, selectAvailableBackend, rollbackBackend, configureDevelopmentBackend, setBackendAutoUpdate } from "./backend.js";
 import { launchManaged } from "./launch.js";
 import { installManagedMac, uninstallManagedMac } from "./managed-mac.js";
 import kleur from "kleur";
@@ -243,7 +243,7 @@ prog.command("backend <action> [provider]").describe("CLI backend: status, check
   .action(wrap(async (action: string, provider?: string) => {
     let result: unknown;
     switch (action) {
-      case "status": result = backendState(); break;
+      case "status": result = backendStatus(); break;
       case "check": result = await checkBackend(); break;
       case "install": result = await installBackend(); break;
       case "update": result = await updateBackend(); break;
