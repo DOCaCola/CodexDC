@@ -15,7 +15,7 @@ const packageRoot = resolve(process.argv[3] ?? ".");
 const moduleAt = name => import(pathToFileURL(join(packageRoot, "packages/installer/dist", name)));
 const { setWindowsEmbeddedAsarIntegrity } = await moduleAt("integrity.js");
 const { readHeaderHash } = await moduleAt("asar.js");
-const { inspectWindowsLaunch, findLaunchConflicts, windowsGuardProcessOptions } = await moduleAt("windows-launch-guard.js");
+const { inspectWindowsLaunch, findLaunchConflicts } = await moduleAt("windows-launch-guard.js");
 const { launchWindowsDesktop } = await moduleAt("windows-desktop-launch.js");
 const assets = join(packageRoot, "packages/installer/assets");
 // Same drive as the managed copy permits read-only hardlinks for large DLLs.
@@ -96,7 +96,7 @@ try {
   execFileSync("powershell.exe", [
     "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
     join(assets, "windows-launch-guard.ps1"), "kill",
-  ], windowsGuardProcessOptions("kill", { CODEXDC_LAUNCH_TARGETS: JSON.stringify([target]) }));
+  ], { env: { ...process.env, CODEXDC_LAUNCH_TARGETS: JSON.stringify([target]) }, windowsHide: true, timeout: 30_000 });
   await childClosed;
   rmSync(resultFile);
   child = launchWindowsDesktop(join(root, "ChatGPT.exe"), args, env);
