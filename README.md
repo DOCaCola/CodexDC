@@ -42,7 +42,8 @@ records that location for updates, launch and recovery.
 
 Open **Settings → Tweak Store** in CodexDC. The
 [CodexDC-Tweaks](https://github.com/DOCaCola/CodexDC-Tweaks) collection has independent
-versions and updates. Core app maintenance continues with optional tweaks disabled.
+versions and updates. CodexDC looks for new versions every hour, and **Check for Updates**
+in the store looks right away. Core app maintenance continues with optional tweaks disabled.
 
 ## Codex CLI selection
 

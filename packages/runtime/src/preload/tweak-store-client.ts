@@ -67,6 +67,16 @@ export function canUpdateFromStore(entry: TweakStoreEntryView): boolean {
     entry.runtime?.compatible !== false;
 }
 
+/** The outcome of a manual update check, naming the installed tweaks with newer versions. */
+export function describeStoreUpdateCheck(store: TweakStoreRegistryView): { title: string; description?: string } {
+  const names = store.entries.filter(hasStoreUpdate).map((entry) => entry.manifest.name).sort();
+  if (names.length === 0) return { title: "Installed tweaks are up to date" };
+  return {
+    title: `${names.length} tweak update${names.length === 1 ? "" : "s"} available`,
+    description: names.join(", "),
+  };
+}
+
 /** Updates first, then entries the user has not seen, keeping catalog order otherwise. */
 export function orderStoreEntries(entries: readonly TweakStoreEntryView[]): TweakStoreEntryView[] {
   const rank = (entry: TweakStoreEntryView) => (hasStoreUpdate(entry) ? 0 : entry.unseen ? 1 : 2);

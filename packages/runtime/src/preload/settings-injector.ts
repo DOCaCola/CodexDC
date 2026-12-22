@@ -36,6 +36,7 @@ import {
 import {
   canUpdateFromStore,
   createTweakStoreClient,
+  describeStoreUpdateCheck,
   hasStoreUpdate,
   orderStoreEntries,
   type TweakStoreEntryView,
@@ -718,7 +719,7 @@ function activatePage(page: ActivePage): boolean {
   }
   state.activePage = page;
   plog("activate", { page });
-  // Update All results belong to the visit that started it.
+  // Update results belong to the visit that started them.
   if (updateAll.running === null) updateAll.messages = [];
 
   // Hide Codex's content children, show ours.
@@ -1348,15 +1349,9 @@ function renderTweakStorePage(
 
   const notice = storeNotice();
   const actions = document.createElement("div");
-  actions.className = settingsActionsClass;
-  const refreshBtn = storeIconButton(refreshIconSvg(), "Refresh tweak store", () => {
-    refreshBtn.disabled = true;
-    grid.textContent = "";
-    renderTweakStoreGhostGrid(grid);
-    refreshTweakStoreGrid(grid, source, refreshBtn);
-  });
-  actions.appendChild(updateAllTweaksButton("page", () => refreshTweakStoreGrid(grid, source)));
-  actions.appendChild(refreshBtn);
+  actions.className = settingsActionsClass + " flex-wrap";
+  actions.appendChild(updateAllTweaksButton("page", () => void refreshTweakStoreGrid(grid, source)));
+  actions.appendChild(checkTweakUpdatesButton(() => refreshTweakStoreGrid(grid, source)));
   actions.appendChild(storeToolbarButton("Publish Tweak", openPublishTweakDialog, "primary"));
   if (headerActions) {
     headerActions.replaceChildren(actions);
@@ -1376,18 +1371,19 @@ function renderTweakStorePage(
   section.appendChild(notice);
   section.appendChild(grid);
   sectionsWrap.appendChild(section);
-  refreshTweakStoreGrid(grid, source, refreshBtn);
+  void refreshTweakStoreGrid(grid, source);
 }
 
+/** Reloads the catalog into the grid. Resolves to null after showing a failure there. */
 function refreshTweakStoreGrid(
   grid: HTMLElement,
   source: HTMLElement,
-  refreshBtn?: HTMLButtonElement,
-): void {
-  void tweakStore.load(true)
+): Promise<TweakStoreRegistryView | null> {
+  return tweakStore.load(true)
     .then((store) => {
       grid.dataset.codexppStore = JSON.stringify(store);
       renderTweakStoreGrid(grid, source);
+      return store;
     })
     .catch((e) => {
       grid.dataset.codexppStore = "";
@@ -1395,9 +1391,7 @@ function refreshTweakStoreGrid(
       source.textContent = "Live registry unavailable";
       grid.textContent = "";
       grid.appendChild(storeMessageCard("Could not load tweak store", String(e)));
-    })
-    .finally(() => {
-      if (refreshBtn) refreshBtn.disabled = false;
+      return null;
     });
 }
 
@@ -1505,7 +1499,7 @@ function tweakStoreCard(entry: TweakStoreEntryView): HTMLElement {
           tweakStore.markInstalled(entry.id);
           setTimeout(() => {
             actions.replaceChildren(storeStatusPill("Installed"));
-            if (grid && source) refreshTweakStoreGrid(grid, source);
+            if (grid && source) void refreshTweakStoreGrid(grid, source);
           }, 900);
         })
         .catch((e) => {
@@ -1550,7 +1544,7 @@ function appendDevelopmentStoreActions(
         }
         if (version) versions.replaceChildren(tweakStoreVersionBadge(entry, version));
         setTimeout(() => {
-          if (grid && source) refreshTweakStoreGrid(grid, source);
+          if (grid && source) void refreshTweakStoreGrid(grid, source);
         }, 900);
       })
       .catch((e) => {
@@ -1853,28 +1847,6 @@ function storeToolbarButton(
   return stockButton(label, onClick, variant, "page");
 }
 
-function storeIconButton(
-  iconSvg: string,
-  label: string,
-  onClick: () => void,
-): HTMLButtonElement {
-  const button = stockButton("", onClick, "ghost", "toolbar");
-  button.classList.add("aspect-square", "shrink-0", "justify-center", "!px-0");
-  button.innerHTML = iconSvg;
-  button.setAttribute("aria-label", label);
-  button.title = label;
-  return button;
-}
-
-function refreshIconSvg(): string {
-  return (
-    `<svg width="18" height="18" viewBox="0 0 20 20" fill="none" class="icon-xs" aria-hidden="true">` +
-    `<path d="M4.4 9.35A5.65 5.65 0 0 1 14 5.3L15.75 7M15.75 3.75V7h-3.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>` +
-    `<path d="M15.6 10.65A5.65 5.65 0 0 1 6 14.7L4.25 13M4.25 16.25V13H7.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>` +
-    `</svg>`
-  );
-}
-
 function verifiedSafeBadge(): HTMLElement {
   const badge = document.createElement("span");
   badge.className =
@@ -1938,7 +1910,7 @@ function storeNewBadge(): HTMLElement {
   return badge;
 }
 
-/** Store-wide Update All progress and its latest results, shared by every page that shows them. */
+/** Update All progress and the latest update results, shared by every page that shows them. */
 const updateAll: {
   running: number | null;
   messages: { title: string; description?: string }[];
@@ -2009,7 +1981,7 @@ function runUpdateAll(onDone: () => void): void {
     });
 }
 
-/** Results of the latest Update All. Empty until it runs. */
+/** Results of the latest Update All or update check. Empty until one runs. */
 function storeNotice(): HTMLElement {
   const notice = document.createElement("div");
   notice.dataset.codexppStoreNotice = "true";
@@ -2039,6 +2011,35 @@ function updateAllTweaksButton(size: "page" | "toolbar", onDone: () => void): HT
     button.removeAttribute("aria-busy");
     button.textContent = count > 1 ? `Update All (${count})` : "Update All";
     button.title = `Install approved Store updates for ${count} tweak${count === 1 ? "" : "s"}`;
+  });
+  return button;
+}
+
+/** Looks for new catalog versions on request and reports what it found. */
+function checkTweakUpdatesButton(check: () => Promise<TweakStoreRegistryView | null>): HTMLButtonElement {
+  let checking = false;
+  const button = stockButton("Check for Updates", () => {
+    checking = true;
+    updateAll.messages = [];
+    emitUpdateAll();
+    void check().then((store) => {
+      checking = false;
+      // Update All reports its own results, and leaving the page drops these.
+      if (store && updateAll.running === null && button.isConnected) {
+        updateAll.messages = [describeStoreUpdateCheck(store)];
+      }
+      emitUpdateAll();
+    });
+  }, "secondary", "page");
+  button.dataset.codexppCheckTweakUpdates = "true";
+  renderWithUpdateAll(button, () => {
+    if (checking) {
+      showStoreButtonLoading(button, "Checking");
+      return;
+    }
+    button.disabled = updateAll.running !== null;
+    button.removeAttribute("aria-busy");
+    button.textContent = "Check for Updates";
   });
   return button;
 }
@@ -2615,9 +2616,9 @@ function panelShell(
   scroll.appendChild(inner);
 
   const headerWrap = document.createElement("div");
-  headerWrap.className = "flex items-center justify-between gap-3 pb-panel";
+  headerWrap.className = "flex flex-wrap items-center justify-between gap-3 pb-panel";
   const headerInner = document.createElement("div");
-  headerInner.className = "flex min-w-0 flex-1 flex-col gap-1.5";
+  headerInner.className = "flex min-w-48 flex-1 flex-col gap-1.5";
   const titleLine = document.createElement("div");
   titleLine.className = "flex min-w-0 items-center gap-2";
   const heading = document.createElement("div");
@@ -2638,7 +2639,7 @@ function panelShell(
   }
   headerWrap.appendChild(headerInner);
   const headerActions = document.createElement("div");
-  headerActions.className = "flex shrink-0 items-center gap-2";
+  headerActions.className = "flex max-w-full shrink-0 items-center gap-2";
   headerWrap.appendChild(headerActions);
   inner.appendChild(headerWrap);
 

@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   canUpdateFromStore,
   createTweakStoreClient,
+  describeStoreUpdateCheck,
   orderStoreEntries,
   type TweakStoreEntryView,
 } from "../src/preload/tweak-store-client";
@@ -74,6 +75,16 @@ test("Update All only covers Store-owned installs that can take the approved upd
   assert.equal(canUpdateFromStore(entry("dev", "update", { source: "development" })), false);
   assert.equal(canUpdateFromStore(entry("manual", "update", { source: "manual" })), false);
   assert.equal(canUpdateFromStore(entry("locked", "update", { compatible: false })), false);
+});
+
+test("a manual check names every installed tweak with a newer version", () => {
+  const check = (...entries: TweakStoreEntryView[]) => describeStoreUpdateCheck(catalog(...entries) as never);
+  assert.deepEqual(check(entry("a", "current"), entry("b", null)), { title: "Installed tweaks are up to date" });
+  assert.deepEqual(check(entry("a", "update"), entry("b", "current")), { title: "1 tweak update available", description: "a" });
+  assert.deepEqual(
+    check(entry("dev", "update", { source: "development" }), entry("a", "update")),
+    { title: "2 tweak updates available", description: "a, dev" },
+  );
 });
 
 test("Store lists updates first, then unseen tweaks, in catalog order otherwise", () => {
