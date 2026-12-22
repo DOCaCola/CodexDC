@@ -27,10 +27,11 @@ test("source toggle handler delegates enable changes to lifecycle helper", () =>
   assert.match(body, /return setTweakEnabledAndReload\(id,\s*enabled,\s*tweakLifecycleDeps\)/);
 });
 
+// esbuild may suffix parameter names in the bundle to keep them unique.
 test("bundled toggle handler delegates enable changes to lifecycle helper", () => {
   const body = extractHandlerBody(bundledRuntime, "codexpp:set-tweak-enabled");
 
-  assert.match(body, /return setTweakEnabledAndReload\(id,\s*enabled,\s*tweakLifecycleDeps\)/);
+  assert.match(body, /return setTweakEnabledAndReload\(id\d*,\s*enabled,\s*tweakLifecycleDeps\)/);
 });
 
 test("source lifecycle helper normalizes enabled value before persisting", () => {
@@ -45,7 +46,7 @@ test("bundled lifecycle helper normalizes enabled value before persisting", () =
   const body = extractFunctionBody(bundledRuntime, "setTweakEnabledAndReload");
 
   assert.match(body, /const normalizedEnabled = !!enabled/);
-  assert.match(body, /setTweakEnabled\(id,\s*normalizedEnabled\)/);
+  assert.match(body, /setTweakEnabled\(id\d*,\s*normalizedEnabled\)/);
   assert.match(body, /enabled=\$\{normalizedEnabled\}/);
 });
 

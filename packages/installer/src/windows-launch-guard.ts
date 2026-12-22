@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import asar from "@electron/asar";
+import * as asar from "@electron/asar";
 import type { InstallerState } from "./state.js";
 import { backendEnvironment, type BackendState } from "./backend.js";
 import { resolveWindowsExecutable } from "./platform.js";

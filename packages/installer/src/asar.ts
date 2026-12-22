@@ -6,12 +6,12 @@
  * (the leading length-prefixed JSON blob), not the entire file. @electron/asar
  * exposes this via `getRawHeader()`.
  */
-import asar, { type CreateOptions } from "@electron/asar";
+import * as asar from "@electron/asar";
+import type { CreateOptions } from "@electron/asar";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdtempSync, rmSync, cpSync, existsSync, renameSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { finished } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
 export interface AsarHeaderInfo {
@@ -22,8 +22,7 @@ export interface AsarHeaderInfo {
 }
 
 export async function writeAsar(src: string, dest: string, options: CreateOptions = {}): Promise<void> {
-  const output = await asar.createPackageWithOptions(src, dest, options);
-  await finished(output);
+  await asar.createPackageWithOptions(src, dest, options);
 }
 
 export function readHeaderHash(asarPath: string): AsarHeaderInfo {

@@ -4,7 +4,7 @@
  * binary plist we shell out to `plutil -convert xml1` on macOS.
  */
 import { readFileSync, writeFileSync } from "node:fs";
-import plist from "plist";
+import * as plist from "plist";
 import { execFileSync } from "node:child_process";
 import { platform } from "node:os";
 

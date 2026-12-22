@@ -4,9 +4,8 @@
     "outDir": "dist",
     "rootDir": "src",
     "module": "CommonJS",
-    "moduleResolution": "Node",
-    "lib": ["ES2022", "DOM"],
-    "types": ["node"]
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM"]
   },
   "include": ["src/**/*"]
 }

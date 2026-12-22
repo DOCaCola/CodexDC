@@ -2,7 +2,7 @@ import kleur from "kleur";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import asar from "@electron/asar";
+import * as asar from "@electron/asar";
 import { desktopFingerprint } from "@codexdc/sdk/dist/desktop-fingerprint.js";
 import type { InstallerState } from "./state.js";
 import { ensureUserPaths } from "./paths.js";

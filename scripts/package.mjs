@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, write
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 
-const version = "24.13.0";
+const version = "24.24.0";
 const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "/usr/bin/tar";
 const target = `${process.platform}-${process.arch}`;
 if (!["win32-x64", "darwin-arm64"].includes(target)) throw new Error(`Unsupported package target ${target}`);

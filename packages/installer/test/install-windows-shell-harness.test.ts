@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import asar from "@electron/asar";
+import * as asar from "@electron/asar";
 import {
   mkdtempSync,
   mkdirSync,

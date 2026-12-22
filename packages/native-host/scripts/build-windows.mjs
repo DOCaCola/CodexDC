@@ -9,7 +9,7 @@ const out = join(root, "packages/native-host/dist");
 mkdirSync(out, { recursive: true });
 if (process.arch !== "x64") throw new Error("The Windows native helpers currently require x64.");
 
-const version = "24.13.0";
+const version = "24.24.0";
 const cache = join(root, ".cache/node-headers");
 const nodeRoot = join(cache, `node-v${version}`);
 if (!existsSync(join(nodeRoot, "include/node/node_api.h"))) {
