@@ -9,7 +9,7 @@ import { ipcRenderer } from "electron";
 import { renderBackendSettings } from "./backend-settings";
 import { renderWebAccessSettings } from "./web-access-settings";
 import { findSettingsContentPanel, hasSettingsNavMarker, SETTINGS_SIDEBAR_SELECTOR } from "./settings-content";
-import { placeSettingsGroupsAfterPersonal } from "./settings-sidebar-order";
+import { settingsSearchQuery, syncSettingsGroups, type SettingsNavGroup } from "./settings-sidebar-order";
 import {
   metadataBadgeClass,
   settingsActionsClass,
@@ -181,6 +181,9 @@ interface TweakOptionsDialog {
   teardowns: (() => void)[];
 }
 
+const NAV_GROUP_TITLE = "Codex-DC";
+const PAGES_GROUP_TITLE = "Tweaks";
+
 const state: InjectorState = {
   sections: new Map(),
   pages: new Map(),
@@ -232,6 +235,11 @@ export function startSettingsInjector(): void {
     attributeFilter: ["data-app-shell-active-page", "data-settings-nav-scroll-container"],
   });
   state.observer = obs;
+  // Two queries can share the same native results, which leaves the observer
+  // with nothing to report.
+  document.addEventListener("input", (e) => {
+    if ((e.target as HTMLElement).id === "settings-search") scheduleInjection();
+  });
 
   window.addEventListener("popstate", onNav);
   window.addEventListener("hashchange", onNav);
@@ -434,7 +442,7 @@ function injectSettingsNav(): boolean {
 
   const updateButton = sidebarUpdatePillButton();
   state.codexPlusPlusUpdateButton = updateButton;
-  group.appendChild(sidebarGroupHeader("Codex-DC", updateButton));
+  group.appendChild(sidebarGroupHeader(NAV_GROUP_TITLE, updateButton));
   refreshSidebarCodexPlusPlusUpdateButton();
 
   // ── Sidebar items ────────────────────────────────────────────────────
@@ -551,7 +559,7 @@ function syncPagesGroup(): void {
     : pages.map((p) => `${p.id}|${p.page.title}|${p.page.iconSvg ?? ""}`).join("\n");
   const groupAttached = !!state.pagesGroup && outer.contains(state.pagesGroup);
   if (state.pagesGroupKey === desiredKey && (pages.length === 0 ? !groupAttached : groupAttached)) {
-    placeSettingsGroupsAfterPersonal(outer, state.navGroup, state.pagesGroup);
+    syncInjectedGroups(outer);
     return;
   }
 
@@ -562,7 +570,7 @@ function syncPagesGroup(): void {
     }
     for (const p of state.pages.values()) p.navButton = null;
     state.pagesGroupKey = desiredKey;
-    placeSettingsGroupsAfterPersonal(outer, state.navGroup, state.pagesGroup);
+    syncInjectedGroups(outer);
     return;
   }
 
@@ -571,7 +579,7 @@ function syncPagesGroup(): void {
     group = document.createElement("div");
     group.dataset.codexpp = "pages-group";
     group.className = "flex flex-col gap-px";
-    group.appendChild(sidebarGroupHeader("Tweaks"));
+    group.appendChild(sidebarGroupHeader(PAGES_GROUP_TITLE));
     outer.appendChild(group);
     state.pagesGroup = group;
   } else {
@@ -592,13 +600,20 @@ function syncPagesGroup(): void {
     group.appendChild(btn);
   }
   state.pagesGroupKey = desiredKey;
-  placeSettingsGroupsAfterPersonal(outer, state.navGroup, state.pagesGroup);
+  syncInjectedGroups(outer);
   plog("pages group synced", {
     count: pages.length,
     ids: pages.map((p) => p.id),
   });
   // Reflect current active state across the rebuilt buttons.
   setNavActive(state.activePage);
+}
+
+function syncInjectedGroups(sidebar: HTMLElement): void {
+  const groups: SettingsNavGroup[] = [];
+  if (state.navGroup) groups.push({ title: NAV_GROUP_TITLE, element: state.navGroup });
+  if (state.pagesGroup) groups.push({ title: PAGES_GROUP_TITLE, element: state.pagesGroup });
+  syncSettingsGroups(sidebar, groups, settingsSearchQuery(sidebar));
 }
 
 function makeSidebarItem(label: string, iconSvg: string): HTMLButtonElement {
