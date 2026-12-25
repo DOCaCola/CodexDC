@@ -75,6 +75,7 @@ import {
 } from "./windows-file-reveal";
 import { nativeMenuScreenPoint, WindowsShellContextMenu } from "./windows-shell-context-menu";
 import { installRendererPatches } from "./renderer-scripts";
+import { installForkCliPeerAuthorizationBridge } from "./peer-authorization-bridge";
 
 const userRoot = process.env.CODEXDC_USER_ROOT;
 const runtimeDir = process.env.CODEXDC_RUNTIME;
@@ -125,6 +126,7 @@ if (process.platform === "win32") {
     log,
   });
 }
+installForkCliPeerAuthorizationBridge();
 let taskbarRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 configureWindowsAppUserModelId();
 if (process.platform === "win32") {
